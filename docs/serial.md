@@ -351,11 +351,13 @@ The C++ implementation's tests check each of these against the limit.
 ## CAN
 
 On CAN, the same lines travel inside one PunderCAN service, so a board runs one handler for serial
-and CAN. PunderCAN owns every PunderWorks DSDL type and ID: the service gets an ID from a new
-`punderworks.capi` block there, and this repo doesn't assign it.
+and CAN. PunderCAN owns every PunderWorks DSDL type and ID: the service is
+`punderworks.capi.Exchange`, **service ID 243**, signature `0x09E325B64DB7F950`, in PunderCAN's
+`punderworks.capi` block (messages 20740–20759, services 243–244). It is defined in PunderCAN's
+`dsdl/punderworks/capi/243.Exchange.uavcan`, first released in PunderCAN v0.4.0.
 
 ```
-# punderworks.capi.Exchange
+# punderworks.capi.Exchange (service 243)
 uint8 index          # which line of the reply to return; 0 runs the request
 uint8[<=63] line     # a request line, checksum included
 ---
@@ -395,6 +397,10 @@ request is then 64 bytes, and a full reply 180 bytes (26 frames).
   A 179-character line is 26 frames. A board with a small queue keeps its own lines shorter, for
   example with short labels and groups. The limit on the wire stays 179, so any line that fits on
   serial fits on CAN.
+  PunderCAN's `docs/design.md` ("CAPI exchange", "TX budget") gives the queue blocks a line
+  needs.
+- **Helpers:** PunderCAN's `punder_can/capi_exchange.h` has a thin server and client for the
+  service. This library's CAN adapter builds on them.
 - **Bridged boards:** a board behind a CAN-to-serial bridge stays serial. It speaks the serial
   lines, and the bridge carries them in its own wrapper, still to be defined.
 

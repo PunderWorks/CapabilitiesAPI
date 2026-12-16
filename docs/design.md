@@ -94,7 +94,8 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 
 - **Decision:** on CAN, the same `CAPI` lines travel inside one new PunderCAN service,
   `punderworks.capi.Exchange`, which pages a multi-line reply by index. It is in v1, because CAN
-  boards are already in production. Its ID comes from a new `punderworks.capi` block in PunderCAN.
+  boards are already in production. It is service ID 243, in a new `punderworks.capi` block in
+  PunderCAN.
 - **Why:**
   - A board runs one handler for serial and CAN.
   - Paging by index keeps a board stateless between calls.
