@@ -145,13 +145,22 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 ### Pinging a known board, and spotting a reflash
 
 - **Decision:** a client that remembers its boards pings each with `CAPI,<board>,WHO?,<nonce>`
-  instead of running the roll call again. `HERE` carries `firmware` and `firmware_date`, and the
-  discovery header carries `firmware_date` too.
+  instead of running the roll call again. `HERE` carries `firmware`, `firmware_date` and
+  `config_rev`, and the discovery header carries all three.
 - **Why:** a client such as Amidala registers boards once, from a network page, and then only
   checks that they're still there. The firmware fields let one ping show that a board was
-  reflashed, so the client re-reads its commands and servos only then. The date catches a rebuild
-  whose version wasn't bumped.
-- **Cost:** `HERE` grows to at most 82 characters, still one line.
+  reflashed, so the client re-reads its commands and servos only then.
+- **`firmware` is opaque and should change on every build** (version plus commit hash, plus a
+  per-build suffix for a dirty tree). A version and a date alone repeat when a developer rebuilds
+  twice in a day. Clients compare it exactly, never as semver. Its limit grew from 12 to 32
+  characters to hold that.
+- **`config_rev`** catches settings that change without a reflash, from another client, a RESET or
+  the board's own web page. It is optional, and must not repeat across a reboot, so a board that
+  can't store it starts at a random value.
+- **Rejected:** re-reading whenever `dirty` is set. It means "changed and not saved", not "changed
+  since you last read".
+- **Backstop:** clients should offer a manual re-read.
+- **Cost:** `HERE` grows to at most 108 characters, still one line.
 
 ### How the definition is written
 

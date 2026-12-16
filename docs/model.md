@@ -32,19 +32,40 @@ Field names here (`snake_case`) are the names every implementation and the test 
 ## Board
 
 Discovery returns one board description. The roll call and a ping return part of it: `board`,
-`protocol`, `name`, `firmware` and `firmware_date`.
+`protocol`, `name`, `firmware`, `firmware_date` and `config_rev`.
 
 | Field | Type | Limits | Meaning |
 |---|---|---|---|
 | `board` | id | 1–6 chars, `A-Z0-9` | Which board this is. See [Board id](#board-id) |
 | `protocol` | integer | 1–255 | Protocol version |
 | `board_type` | text | 1–16 chars | The MCU or module, e.g. `ESP32-C3`, `ATmega328P` |
-| `firmware` | text | 1–12 chars | The board firmware's version, e.g. `2.0.0` |
+| `firmware` | text | 1–32 chars, not `,` | Which build of the firmware this is. Opaque: see [Firmware and config changes](#firmware-and-config-changes) |
 | `firmware_date` | date, optional | `YYYY-MM-DD` | When that firmware was built, e.g. `2026-12-01`, set at build time. Empty if the board doesn't know. A reader treats any other form as empty |
+| `config_rev` | integer, optional | 0–65535 | Changes whenever a setting that discovery or a `LIST?` shows changes. Empty if the board doesn't track it. See below |
 | `dirty` | bool | | True while settings have been changed with SET but not saved |
 | `name` | text | 1–24 chars | A name for people, e.g. `Board A` |
 | `description` | free text | 0–128 chars | What the board does. Optional |
 | `capabilities` | list of capability | no protocol limit | What the board supports. A client keeps as many as it has room for |
+
+### Firmware and config changes
+
+A client that stores what a board reported uses these fields to tell when to read it again.
+
+- **`firmware` is opaque.** A client compares it as an exact string, and never parses it, as
+  semver or otherwise.
+- **It should change on every build.** For a board built from git, the recommended form is the
+  version, `+g` and the commit's short hash, e.g. `2.0.0+g3d811a2`. A build from a tree with
+  uncommitted changes adds a suffix that differs on every build, such as `.dirty.` and the build
+  time: `2.0.0+g3d811a2.dirty.1715`. `-dirty` alone would repeat across rebuilds.
+- **`config_rev`** counts changes to settings, which happen without a reflash: a SET or RESET from
+  any client, or the board's own web page or menu.
+  - It changes whenever anything discovery or a `LIST?` reports changes, except servo `state` and
+    the `dirty` flag.
+  - It wraps from 65535 to 0.
+  - It must not repeat a recent value across a reboot. A board that can't keep it in storage
+    starts it at a random value at boot.
+- **Fallback:** a client should still offer a manual re-read, for boards that leave `config_rev`
+  empty or build `firmware` without a per-build id.
 
 ### Board id
 

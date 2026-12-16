@@ -171,11 +171,12 @@ CAPI,*,WHO?,<nonce>
 
 **Reply**, one line from every board that hears it:
 ```
-CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>,<firmware>,<firmware_date>
+CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>,<firmware>,<firmware_date>,<config_rev>
 ```
 
-`firmware` and `firmware_date` are the same as in the discovery header, so a ping alone shows
-whether a board was reflashed.
+`firmware`, `firmware_date` and `config_rev` are the same as in the discovery header, so a ping
+alone shows whether a board was reflashed or its settings changed
+([model.md](model.md#firmware-and-config-changes)).
 
 **Boards:**
 - A board answers each nonce once, on the path it arrived on first. A board can receive the same
@@ -207,8 +208,8 @@ whether a board was reflashed.
 **Example:**
 ```
 > CAPI,*,WHO?,7*62
-< CAPI,BOARDB,CAPS,HERE,7,1,Board B,1.4.2,2026-11-20*B3
-< CAPI,BOARDA,CAPS,HERE,7,1,Board A,2.0.0,2026-12-01*2F
+< CAPI,BOARDB,CAPS,HERE,7,1,Board B,1.4.2,2026-11-20,*D4
+< CAPI,BOARDA,CAPS,HERE,7,1,Board A,2.0.0+g3d811a2,2026-12-01,12*FD
 ```
 
 ### Checking a known board
@@ -222,13 +223,20 @@ skip the roll call afterwards. It then pings each one.
   ping on every port, like the roll call, and records the port the `HERE` came back on. After
   that it may ping on that port only. `WHO?` is the only request allowed on every port.
 - **On CAN**, the ping goes to the board's node.
-- **Change check:** if `firmware` or `firmware_date` in the `HERE` differs from what the client
-  stored, the board was reflashed. The client runs discovery again and re-reads the capabilities
-  it uses, since commands or servos may have changed. Otherwise it can keep what it stored.
-- **Example**, a board updated since the client stored `2.0.0`, `2026-12-01`:
+- **Change check:** the client compares `firmware`, `firmware_date` and `config_rev` in the
+  `HERE` with what it stored, as exact strings.
+  - If `firmware` or `firmware_date` differs, the board was reflashed. The client runs discovery
+    again and re-reads the capabilities it uses, since commands or servos may have changed.
+  - If only `config_rev` differs, a setting changed. The client re-reads the lists it uses.
+  - Otherwise it can keep what it stored.
+  - The client stores the `config_rev` from the discovery header, read before the lists. A change
+    made while it reads them then shows on the next ping.
+- **Manual re-read:** a client should also offer the user a way to read a board again, for boards
+  that leave `config_rev` empty or don't change `firmware` on every build.
+- **Example**, a board whose settings changed since the client stored `config_rev` 12:
   ```
   > CAPI,BOARDA,WHO?,8*88
-  < CAPI,BOARDA,CAPS,HERE,8,1,Board A,2.0.1,2026-12-14*98
+  < CAPI,BOARDA,CAPS,HERE,8,1,Board A,2.0.0+g3d811a2,2026-12-01,13*77
   ```
 
 ## Discovery
@@ -245,7 +253,7 @@ CAPI,<board>,CAPS?
 
 **Reply, in this order:**
 ```
-CAPI,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<firmware_date>,<dirty 0|1>,<name>
+CAPI,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<firmware_date>,<config_rev>,<dirty 0|1>,<name>
 CAPI,<board>,CAPS,DESC,<description>                      (optional)
 CAPI,<board>,CAPS,CAP,<name>,<version>[,<count>]          (one per capability)
 CAPI,<board>,CAPS,END
@@ -254,7 +262,7 @@ CAPI,<board>,CAPS,END
 **Example:**
 ```
 > CAPI,BOARDA,CAPS?*EF
-< CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,2026-12-01,0,Board A*DE
+< CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,12,0,Board A*06
 < CAPI,BOARDA,CAPS,DESC,Panels and arms, on a Maestro.*39
 < CAPI,BOARDA,CAPS,CAP,SERVO,1,19*F2
 < CAPI,BOARDA,CAPS,CAP,CMD,1,24*2E
@@ -332,8 +340,8 @@ With every field at its limit, the longest board id (6 characters) and the check
 | `SERVO,SET,<n>,GROUP` request | 63 | 63 |
 | `SERVO,SET,<n>,LABEL` request | 59 | 63 |
 | `SERVO,MOVE` request, with `ms` | 41 | 63 |
-| `CAPS,HERE` reply, 4-character nonce | 82 | 179 |
-| `CAPS,HDR` reply | 95 | 179 |
+| `CAPS,HERE` reply, 4-character nonce | 108 | 179 |
+| `CAPS,HDR` reply | 121 | 179 |
 | `SERVO,REC` reply, with all 26 flag letters | 154 | 179 |
 | `CMD,REC` reply | 96 | 179 |
 | `DESC` reply with `n` | 156 | 179 |
