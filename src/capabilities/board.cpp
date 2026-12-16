@@ -131,6 +131,19 @@ Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out
   return servoWrite(request, out, outSize);
 }
 
+uint8_t Board::answerLine(const char* line, size_t size, uint8_t lineIndex, char* out,
+                          uint8_t capacity, bool& more) {
+  char buffer[kReplyBufferSize];
+  Answer reply = answer(line, size, lineIndex, buffer, sizeof(buffer));
+  if (reply.length == 0 || reply.length > capacity) {
+    more = false;
+    return 0;
+  }
+  memcpy(out, buffer, reply.length);
+  more = reply.more;
+  return static_cast<uint8_t>(reply.length);
+}
+
 Answer Board::rollCall(const Request& request, uint8_t lineIndex, char* out, size_t outSize) {
   if (lineIndex != 0) return nothing();
   // Each nonce is answered once, on the path it arrived on first.

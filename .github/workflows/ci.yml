@@ -59,7 +59,8 @@ jobs:
           retention-days: 30
 
   # ── Board compile checks ──────────────────────────────────────────────────
-  # Builds every sketch in examples/ for every supported target. Platforms are
+  # Builds every sketch in examples/ for every supported target (the CAN
+  # examples, examples/can_*, for the ESP32s only). Platforms are
   # pinned by exact version (an unpinned platform shares one cache slot). The
   # frameworks' own headers warn under -Wextra, so not -Werror: fail on any
   # warning from outside the platform's packages, i.e. from the library or
@@ -67,6 +68,10 @@ jobs:
   boards:
     name: Board Build (${{ matrix.board }})
     runs-on: ubuntu-latest
+    env:
+      # The CAN examples (examples/can_*) build against PunderCAN, at the commit
+      # that added punderworks.capi.Exchange until PunderCAN v0.4.0 is tagged.
+      PUNDERCAN: https://github.com/PunderWorks/PunderCAN.git#b4eaec33fb39e5e0467b7109b3420ac4e3a59aba
     strategy:
       fail-fast: false
       matrix:
@@ -103,8 +108,16 @@ jobs:
         run: |
           : > build.log
           for example in examples/*/; do
+            extra=()
+            case "$(basename "$example")" in
+              can_*)
+                # CAN needs an ESP32 (TWAI) and PunderCAN.
+                if [ "${{ matrix.board }}" = uno ]; then continue; fi
+                extra=(-O "lib_deps=$PUNDERCAN")
+                ;;
+            esac
             echo "::group::$example"
-            pio ci "$example" --lib . --board "${{ matrix.board }}" \
+            pio ci "$example" --lib . --board "${{ matrix.board }}" "${extra[@]}" \
               -O "platform=${{ matrix.platform }}" -O "framework=arduino" -O "build_flags=-Wall -Wextra" \
               2>&1 | tee -a build.log
             status="${PIPESTATUS[0]}"
