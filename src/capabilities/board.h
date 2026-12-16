@@ -111,6 +111,13 @@ class Board {
   // Ask for 1, 2 and on while `more` is true.
   Answer answer(const char* line, size_t size, uint8_t lineIndex, char* out, size_t outSize);
 
+  // The same, for a link that takes a reply line without a terminating NUL
+  // in a buffer of `capacity` characters, such as CAN's Exchange (179).
+  // Returns the line's length; `more` is false when it is 0, since an empty
+  // line ends the reply.
+  uint8_t answerLine(const char* line, size_t size, uint8_t lineIndex, char* out, uint8_t capacity,
+                     bool& more);
+
   // Settings changed outside CAPI, for example from the board's web page:
   // bumps config_rev and sets dirty. SET and RESET through answer() call it.
   void settingsChanged();

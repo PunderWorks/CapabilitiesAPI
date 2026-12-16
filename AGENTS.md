@@ -27,7 +27,9 @@ the decisions made so far. Add to it rather than re-deciding something settled t
   Include `<stdint.h>`-style C headers, not `<cstdint>`, since AVR has no C++ standard library.
 - **Portable core.** Nothing outside `src/capabilities/arduino/` may include Arduino, ESP-IDF or
   other platform headers. Adapters there are thin, with no logic worth testing. The logic lives
-  in the core, which is compiled and tested natively.
+  in the core, which is compiled and tested natively. The PunderCAN adapters follow the same rule
+  in `src/capabilities/pundercan/`: header-only, included only by sketches that use CAN (PunderCAN
+  builds at C++14), with their routing and paging in the tested `CanClientPort`.
 - **No heap after init.** Storage comes from template sizes or caller-provided buffers. An Uno
   has 2 KB of RAM.
 - **Generic.** Any board can answer the protocol, and any controller can be the client. Don't write
@@ -76,8 +78,10 @@ passes only if every other job succeeded or was skipped. Add any new job to its 
 that job won't block merges. Pin PlatformIO platforms by exact version or release URL: unpinned
 platforms share one cache slot on Jessica's machine.
 
-The board builds compile every sketch in `examples/` for each supported target. When a new example
-exercises more of the library, add it to those builds.
+The board builds compile every sketch in `examples/` for each supported target. Sketches named
+`can_*` need PunderCAN and an ESP32, so they build on the ESP32 targets only, with PunderCAN pinned by
+the `PUNDERCAN` variable in the workflow. When a new example exercises more of the library, add it to
+those builds.
 
 ## Git workflow
 

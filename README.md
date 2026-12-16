@@ -77,11 +77,19 @@ into the caller's buffer.
 | `CapiClient`, with your `ClientListener` | Clients: roll call, pings, one request at a time per board on the port it last answered on, duplicate ids, and the change check after each `HERE` |
 | `StreamClient` (Arduino) | Connects a `CapiClient` to one or more serial ports |
 | `LineReader`, `ReplyLineReader` | Collect serial characters into request or reply lines |
-
-`Board::answer()` keeps no state between the lines of a reply, so the same board can be served on
-CAN, where a client pages through a reply. The CAN adapters come in a later PR.
+| `CanClientPort`, with your `CanTransport` | A `CapiClient` port on CAN: sends each line to its board's node, or to every online node, and pages through replies |
+| `PunderCanBoard`, `PunderCanClientPort` (PunderCAN) | Serve a `Board` on CAN, and give a `CapiClient` a CAN port, through PunderCAN's `punderworks.capi.Exchange` helpers |
 
 `examples/find_boards` is a controller that runs a roll call and pings what it finds.
+
+### CAN
+
+The PunderCAN adapters are in `capabilities/pundercan/exchange.h`, which `CapabilitiesAPI.h`
+doesn't include: a sketch that uses CAN includes it and lists PunderCAN in its dependencies.
+`Board::answer()` keeps no state between the lines of a reply, so one `Board` serves serial and CAN
+at once. [examples/can_board](examples/can_board) and
+[examples/can_find_boards](examples/can_find_boards) show both sides on an ESP32. Until PunderCAN
+v0.4.0 is tagged, use PunderCAN at commit `b4eaec3`, as CI does.
 
 ## Development
 
@@ -105,7 +113,7 @@ pio ci examples/servo_board --lib . --board uno
 | [`src/CapabilitiesAPI.h`](src/CapabilitiesAPI.h) | Umbrella header for the Arduino IDE |
 | [`src/capabilities/`](src/capabilities) | The library's portable core |
 | [`test/`](test) | Native unit tests |
-| [`examples/`](examples) | Sketches; CI compiles them for every supported board |
+| [`examples/`](examples) | Sketches; CI compiles them for every supported board (the `can_*` ones for the ESP32s) |
 | [`docs/`](docs) | The spec, design notes and decisions |
 | [`vectors/`](vectors) | Test vectors for the encodings |
 | [`scripts/`](scripts) | Test, coverage and test-vector scripts |

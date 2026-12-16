@@ -290,6 +290,29 @@ void test_unwritable_line(void) {
   TEST_ASSERT_EQUAL_STRING("-|CAPI,BOARDA,SERVO,END", ask(board, "CAPI,BOARDA,SERVO,LIST?,0"));
 }
 
+void test_answer_line(void) {
+  // CAN's form: no NUL, a capacity, and `more` only with a line.
+  Board board(description(nullptr, 0), nullptr, nullptr, 0);
+  const char caps[] = "CAPI,BOARDA,CAPS?";
+  char out[kMaxReplyLength];
+  bool more = false;
+  uint8_t size = board.answerLine(caps, strlen(caps), 0, out, sizeof(out), more);
+  TEST_ASSERT_TRUE(size > 0);
+  TEST_ASSERT_TRUE(more);
+  TEST_ASSERT_EQUAL_MEMORY("CAPI,BOARDA,CAPS,HDR,", out, 21);
+  size = board.answerLine(caps, strlen(caps), 1, out, sizeof(out), more);
+  TEST_ASSERT_EQUAL(strlen("CAPI,BOARDA,CAPS,END*HH"), size);
+  TEST_ASSERT_FALSE(more);
+  // Past the end: no line.
+  more = true;
+  TEST_ASSERT_EQUAL(0, board.answerLine(caps, strlen(caps), 2, out, sizeof(out), more));
+  TEST_ASSERT_FALSE(more);
+  // A line that doesn't fit is not sent.
+  more = true;
+  TEST_ASSERT_EQUAL(0, board.answerLine(caps, strlen(caps), 0, out, 20, more));
+  TEST_ASSERT_FALSE(more);
+}
+
 void test_line_reader(void) {
   LineReader reader;
   const char input[] = "\r\nCAPI,*,WHO?,7\r\n\nA\n";
@@ -333,6 +356,7 @@ int main(int, char**) {
   RUN_TEST(test_moves);
   RUN_TEST(test_servo_math);
   RUN_TEST(test_unwritable_line);
+  RUN_TEST(test_answer_line);
   RUN_TEST(test_line_reader);
   return UNITY_END();
 }
