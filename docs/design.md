@@ -40,24 +40,78 @@ implementation is another, with the same standing.
 
 Matches PunderCAN, the other shared PunderWorks library, so any board firmware can use it.
 
-### Schema versioning
+### A generic API
 
-A schema version is a major and a minor number, each 0–255. An implementation reads and writes
-one version. A reader can read a document with the same major version. Before 1.0 every minor
-version may break compatibility, so major 0 also requires the same minor version.
+Any board can report its capabilities, and any controller can be the client. Nothing in the spec
+assumes a particular droid, board set or wiring. Board ids are defined by each board's firmware. A
+client finds the boards on a link with a roll call (`CAPI,*,WHO?,<nonce>`), which gets one line back from
+each board after a random delay. The nonce stops a board with two inbound paths from answering
+twice and looking like a duplicate. The client then asks each board for its capabilities in turn. No
+board has to be set up in the client first. A real setup is documented in
+its own repos, and examples here use placeholder ids.
 
-In C++: `capabilities::kSchemaVersion` and `canRead()` in
-[`src/capabilities/version.h`](../src/capabilities/version.h).
+### One data model, separate encodings
+
+[model.md](model.md) defines what is reported and what can be asked, without bytes. Each link has
+its own encoding:
+- serial text lines now, in [serial.md](serial.md);
+- CAN later, as DSDL types in PunderCAN, which owns every PunderWorks DSDL type and ID.
+
+### Serial encoding: comma-separated text lines
+
+Fields are separated by commas and come in a fixed order. Every line starts `CAPI,`.
+
+- **Why text, not binary:**
+  - The lines must pass through what droids already use: Marcduino-style text command readers, WCB
+    serial bridges and the WCB mesh. Some of those share a port with other text commands.
+  - Positional comma fields are nearly as compact as a binary format here, because names and
+    labels make up most of the bytes.
+  - They can be parsed on a 2 KB AVR.
+- **Rejected:**
+  - Protocol Buffers with COBS framing: binary can't safely share a text command link.
+  - JSON: too large for a 179-character mesh payload, and too costly to parse on AVR.
+- **Line limits:** 63 characters for a request (64-byte line buffers) and 179 for a reply (one
+  WCB mesh payload).
+
+### Prefix: CAPI
+
+- **What it does:** every line starts `CAPI,` ("Capabilities API"), which separates this protocol
+  from other commands and status text on the same link.
+- **One prefix, not two:** the prefix names the protocol, not an action, so it fits queries and
+  commands alike. The verb says what a line does. One prefix means one string for a board to
+  check and one set of clashes to avoid.
+- **Four letters:** a two-letter prefix risks clashing with other firmware (DC, for example, could
+  read as power). Four letters plus the comma make a clash unlikely.
+- **Generic:** the name isn't tied to droids.
+- **Cost:** two characters per line. To keep requests within 63, the group limit dropped from 32
+  to 30 characters.
+- **Rejected:**
+  - `QC` ("query capabilities"): misnames the commands and is only two letters.
+  - A separate prefix for commands.
+
+### How the definition is written
+
+- **The definition:** a prose spec ([model.md](model.md), [serial.md](serial.md)) and shared test
+  vectors ([`vectors/serial.jsonl`](../vectors/serial.jsonl)).
+- **No generated code:** for line-oriented text, a hand-written parser per language, checked
+  against the same vectors, is simpler than generating one.
+- **CAN:** gets generated code from DSDL through PunderCAN.
+
+### Versioning
+
+- **What's versioned:** the protocol and each capability, each with one integer.
+- **When it changes:** a version goes up only for a breaking change.
+- **Compatible changes:** append fields or add record kinds, and readers ignore what they don't
+  know. That lets mismatched boards and clients degrade gracefully instead of refusing each other.
+- **The scaffold's C++ code is out of date:** it still has a major/minor `SchemaVersion` and
+  `canRead()`. The implementation PR replaces them.
 
 ## Open questions
 
-- What a capability is: the categories (motion, sound, lights, sensors, ...) and what each entry
-  carries.
-- The wire or storage encoding: a compact binary layout, JSON, or both. It must be easy to
-  implement in both C++ (no heap, 2 KB of RAM on an Uno) and `no_std` Rust.
-- The format of the language-neutral definition (an IDL, DSDL as PunderCAN uses, or a
-  hand-written spec) and whether bindings are generated from it.
-- Where the Rust implementation lives: a crate in this repo, or a separate repo that follows the
-  definition here.
-- How a description travels between devices: over CAN through PunderCAN, over serial, or both.
-- Which boards publish a description, and which read one.
+- **CAN:** for a board behind a CAN-to-serial bridge, should it use a CAN encoding, or pass the
+  serial lines through as text?
+- **Rust:** where does the implementation live, a crate in this repo or a separate repo that
+  follows the definition here?
+- **Checksum:** should a reply line carry one, for noisy links such as 9600 baud on a shared UART?
+  Not in v1.
+- **OTA:** how is an update done? v1 only reports that a board supports it.

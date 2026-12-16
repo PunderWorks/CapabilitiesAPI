@@ -9,8 +9,17 @@ and a C++ library for ESP32 and Arduino boards; it has no hardware of its own.
 
 ## Status
 
-**Skeleton.** The repository, native tests, CI and the schema version check are in place. The
-schema itself is still to be designed; see [docs/design.md](docs/design.md).
+**Spec drafted, implementation next.**
+
+| Document | Contents |
+|---|---|
+| [docs/model.md](docs/model.md) | The data model: what a board reports, and the SERVO and CMD capabilities |
+| [docs/serial.md](docs/serial.md) | The serial encoding: `CAPI,...` text lines |
+| [vectors/serial.jsonl](vectors/serial.jsonl) | Shared test vectors that every implementation must pass |
+| [docs/boards.md](docs/boards.md) | What every board must do, and an example setup |
+| [docs/design.md](docs/design.md) | Decisions and open questions |
+
+The C++ implementation follows in its own PR. Then v0.1.0 gets tagged.
 
 ## Supported targets
 
@@ -69,7 +78,8 @@ pio ci examples/print_version --lib . --board uno
 | [`src/capabilities/`](src/capabilities) | The library's portable core |
 | [`test/`](test) | Native unit tests |
 | [`examples/`](examples) | Sketches; CI compiles them for every supported board |
-| [`docs/`](docs) | Design notes and decisions |
+| [`docs/`](docs) | The spec, design notes and decisions |
+| [`vectors/`](vectors) | Test vectors for the encodings |
 | [`scripts/`](scripts) | Test and coverage scripts |
 
 ## License

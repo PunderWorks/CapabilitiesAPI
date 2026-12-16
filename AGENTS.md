@@ -7,7 +7,8 @@ PunderWorks droid controller or board describes what it can do, so that every de
 itself the same way. It is software only. There is no PCB in this repo, and no board-specific
 firmware: boards pull this library in through `lib_deps` (or the Arduino IDE).
 
-Read [docs/design.md](docs/design.md) before changing anything. It records the constraints and
+Read [docs/design.md](docs/design.md), [docs/model.md](docs/model.md) and
+[docs/serial.md](docs/serial.md) before changing anything. It records the constraints and
 the decisions made so far. Add to it rather than re-deciding something settled there.
 
 ## Design principles
@@ -18,7 +19,7 @@ the decisions made so far. Add to it rather than re-deciding something settled t
   DroidPowerSense already is). The schema and its rules (encoding, versioning, compatibility) are
   defined in a language-neutral form in this repo, and that definition, not the C++ code, is the
   source of truth. The C++ library is one implementation of it. Never settle a schema question in
-  C++ alone: write the rule down in [docs/design.md](docs/design.md) first, so a Rust
+  C++ alone: write the rule down in the docs first, so a Rust
   implementation can follow it. Prefer generating language bindings from the definition (as
   PunderCAN does from DSDL) over hand-keeping parallel copies.
 - **Runs on ESP32 and classic Arduino.** The C++ library must build on the ESP32-S3, the ESP32-C3 and
@@ -29,11 +30,16 @@ the decisions made so far. Add to it rather than re-deciding something settled t
   in the core, which is compiled and tested natively.
 - **No heap after init.** Storage comes from template sizes or caller-provided buffers. An Uno
   has 2 KB of RAM.
-- **Compatibility is versioned.** The rule is in [docs/design.md](docs/design.md#schema-versioning);
-  `capabilities::kSchemaVersion` and `canRead()` in `src/capabilities/version.h` are its C++
-  implementation. A change that an older reader
-  would misread bumps the schema version; say so in the PR. Before 1.0 every minor bump is
-  breaking.
+- **Generic.** Any board can answer the protocol, and any controller can be the client. Don't write
+  a particular droid, board set, id or wiring into the spec, the vectors or the library. A real
+  setup is documented in its own repos. Examples use placeholder ids such as `BOARDA`.
+- **Compatibility is versioned.** The protocol and each capability have an integer version, bumped
+  only for a breaking change. Compatible changes append fields, and readers ignore what they don't
+  know ([docs/model.md](docs/model.md#versions)). Say in the PR when a change is breaking.
+- **Lines have hard limits.** A request is at most 63 characters and a reply at most 179. A new or
+  longer field must keep the worst-case table in [docs/serial.md](docs/serial.md) within them.
+- **The vectors are part of the spec.** A change to the encoding comes with a change to
+  `vectors/serial.jsonl` in the same PR.
 - Prefer small, focused classes and functions with clear responsibilities.
 
 ## Other repos
