@@ -10,8 +10,8 @@ of its own.
 
 ## Status
 
-**v0.2.0: the C++ library, both sides, on serial and CAN, and the Rust crate's line codec. Since
-then: command prefixes, and the Rust board side.**
+**v0.3.0: the C++ library, both sides, on serial and CAN, and the Rust crate's line codec and
+board side. Boards can declare their command prefixes.**
 
 | Document | Contents |
 |---|---|
@@ -39,7 +39,7 @@ Add it to an environment with a pinned tag:
 
 ```ini
 lib_deps =
-	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.2.0
+	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.3.0
 ```
 
 ### Arduino IDE
@@ -95,7 +95,7 @@ both libraries:
 
 ```ini
 lib_deps =
-	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.2.0
+	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.3.0
 	https://github.com/PunderWorks/PunderCAN.git#v0.4.0
 ```
 
@@ -108,7 +108,7 @@ dependency with a pinned tag:
 
 ```toml
 [dependencies]
-capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "v0.2.0" }
+capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "v0.3.0" }
 ```
 
 | Item | For |
