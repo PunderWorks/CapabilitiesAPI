@@ -7,8 +7,9 @@ boards, ids and wiring are documented in that droid's own repos, not here.
 ## Every board
 
 - **Id:** its firmware defines its board id ([model.md](model.md#board-id)).
-- **Roll call:** it answers each `WHO?` nonce with one `HERE` line, after a random 0–250 ms delay,
-  on the path the request arrived on first.
+- **Roll call and ping:** it answers each `WHO?` nonce with one `HERE` line, after a random
+  0–250 ms delay, on the path the request arrived on first. The line carries its firmware version
+  and build date, so a client can tell from a ping that it was reflashed.
 - **Reply path:** it replies on the path a request arrived on.
 - **Line buffer:** it reads request lines of up to 63 characters plus a terminator, so its line
   buffer is at least 64 bytes.

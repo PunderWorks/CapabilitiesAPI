@@ -171,8 +171,11 @@ CAPI,*,WHO?,<nonce>
 
 **Reply**, one line from every board that hears it:
 ```
-CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
+CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>,<firmware>,<firmware_date>
 ```
+
+`firmware` and `firmware_date` are the same as in the discovery header, so a ping alone shows
+whether a board was reflashed.
 
 **Boards:**
 - A board answers each nonce once, on the path it arrived on first. A board can receive the same
@@ -204,13 +207,36 @@ CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
 **Example:**
 ```
 > CAPI,*,WHO?,7*62
-< CAPI,BOARDB,CAPS,HERE,7,1,Board B*CB
-< CAPI,BOARDA,CAPS,HERE,7,1,Board A*0E
+< CAPI,BOARDB,CAPS,HERE,7,1,Board B,1.4.2,2026-11-20*B3
+< CAPI,BOARDA,CAPS,HERE,7,1,Board A,2.0.0,2026-12-01*2F
 ```
+
+### Checking a known board
+
+A client may remember the boards it has found, for example after the user registers them, and
+skip the roll call afterwards. It then pings each one.
+
+- **Ping:** `CAPI,<board>,WHO?,<nonce>`, which gets one `HERE` line, or nothing within 500 ms.
+  No answer means "not reporting".
+- **Where to send it:** at startup, and whenever the board's port isn't known, a client sends the
+  ping on every port, like the roll call, and records the port the `HERE` came back on. After
+  that it may ping on that port only. `WHO?` is the only request allowed on every port.
+- **On CAN**, the ping goes to the board's node.
+- **Change check:** if `firmware` or `firmware_date` in the `HERE` differs from what the client
+  stored, the board was reflashed. The client runs discovery again and re-reads the capabilities
+  it uses, since commands or servos may have changed. Otherwise it can keep what it stored.
+- **Example**, a board updated since the client stored `2.0.0`, `2026-12-01`:
+  ```
+  > CAPI,BOARDA,WHO?,8*88
+  < CAPI,BOARDA,CAPS,HERE,8,1,Board A,2.0.1,2026-12-14*98
+  ```
 
 ## Discovery
 
-Asks one board, found by the roll call, for its full description.
+Asks one board, found by the roll call, for its full description: its header and which
+capabilities it has, with their counts. It doesn't return any capability's records. A client reads
+those separately, with that capability's own `LIST?`, when it needs them: for example
+`SERVO,LIST?` for a servo page and `CMD,LIST?` for a command picker.
 
 **Request:**
 ```
@@ -219,7 +245,7 @@ CAPI,<board>,CAPS?
 
 **Reply, in this order:**
 ```
-CAPI,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<dirty 0|1>,<name>
+CAPI,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<firmware_date>,<dirty 0|1>,<name>
 CAPI,<board>,CAPS,DESC,<description>                      (optional)
 CAPI,<board>,CAPS,CAP,<name>,<version>[,<count>]          (one per capability)
 CAPI,<board>,CAPS,END
@@ -228,7 +254,7 @@ CAPI,<board>,CAPS,END
 **Example:**
 ```
 > CAPI,BOARDA,CAPS?*EF
-< CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,0,Board A*33
+< CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,2026-12-01,0,Board A*DE
 < CAPI,BOARDA,CAPS,DESC,Panels and arms, on a Maestro.*39
 < CAPI,BOARDA,CAPS,CAP,SERVO,1,19*F2
 < CAPI,BOARDA,CAPS,CAP,CMD,1,24*2E
@@ -306,8 +332,8 @@ With every field at its limit, the longest board id (6 characters) and the check
 | `SERVO,SET,<n>,GROUP` request | 63 | 63 |
 | `SERVO,SET,<n>,LABEL` request | 59 | 63 |
 | `SERVO,MOVE` request, with `ms` | 41 | 63 |
-| `CAPS,HERE` reply, 4-character nonce | 58 | 179 |
-| `CAPS,HDR` reply | 84 | 179 |
+| `CAPS,HERE` reply, 4-character nonce | 82 | 179 |
+| `CAPS,HDR` reply | 95 | 179 |
 | `SERVO,REC` reply, with all 26 flag letters | 154 | 179 |
 | `CMD,REC` reply | 96 | 179 |
 | `DESC` reply with `n` | 156 | 179 |

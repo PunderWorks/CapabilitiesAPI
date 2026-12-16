@@ -31,7 +31,8 @@ Field names here (`snake_case`) are the names every implementation and the test 
 
 ## Board
 
-Discovery returns one board description.
+Discovery returns one board description. The roll call and a ping return part of it: `board`,
+`protocol`, `name`, `firmware` and `firmware_date`.
 
 | Field | Type | Limits | Meaning |
 |---|---|---|---|
@@ -39,6 +40,7 @@ Discovery returns one board description.
 | `protocol` | integer | 1–255 | Protocol version |
 | `board_type` | text | 1–16 chars | The MCU or module, e.g. `ESP32-C3`, `ATmega328P` |
 | `firmware` | text | 1–12 chars | The board firmware's version, e.g. `2.0.0` |
+| `firmware_date` | date, optional | `YYYY-MM-DD` | When that firmware was built, e.g. `2026-12-01`, set at build time. Empty if the board doesn't know. A reader treats any other form as empty |
 | `dirty` | bool | | True while settings have been changed with SET but not saved |
 | `name` | text | 1–24 chars | A name for people, e.g. `Board A` |
 | `description` | free text | 0–128 chars | What the board does. Optional |

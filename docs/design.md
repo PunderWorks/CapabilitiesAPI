@@ -142,6 +142,17 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 - A Rust implementation will live here, beside the C++ one, so both follow one spec and one set of
   vectors. It comes after the C++ library. DroidPowerSense adopts it later.
 
+### Pinging a known board, and spotting a reflash
+
+- **Decision:** a client that remembers its boards pings each with `CAPI,<board>,WHO?,<nonce>`
+  instead of running the roll call again. `HERE` carries `firmware` and `firmware_date`, and the
+  discovery header carries `firmware_date` too.
+- **Why:** a client such as Amidala registers boards once, from a network page, and then only
+  checks that they're still there. The firmware fields let one ping show that a board was
+  reflashed, so the client re-reads its commands and servos only then. The date catches a rebuild
+  whose version wasn't bumped.
+- **Cost:** `HERE` grows to at most 82 characters, still one line.
+
 ### How the definition is written
 
 - **The definition:** a prose spec ([model.md](model.md), [serial.md](serial.md)) and shared test

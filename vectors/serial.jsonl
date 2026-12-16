@@ -53,9 +53,11 @@
 {"dir":"request","line":"CAPI,BOARDA,CAPS?*ef","ignore":true}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,MOVE,3,60%*E3","ignore":true}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,SET,3,LABEL,A*BC","ignore":true}
-{"dir":"reply","line":"CAPI,BOARDA,CAPS,HERE,7,1,Board A*0E","expect":{"board":"BOARDA","cap":"CAPS","kind":"HERE","nonce":"7","protocol":1,"name":"Board A"}}
-{"dir":"reply","line":"CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,0,Board A*33","expect":{"board":"BOARDA","cap":"CAPS","kind":"HDR","protocol":1,"board_type":"ESP32-C3","firmware":"2.0.0","dirty":false,"name":"Board A"}}
-{"dir":"reply","line":"CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,1,Board A,somethingnew*21","expect":{"board":"BOARDA","cap":"CAPS","kind":"HDR","protocol":1,"board_type":"ESP32-C3","firmware":"2.0.0","dirty":true,"name":"Board A"}}
+{"dir":"reply","line":"CAPI,BOARDA,CAPS,HERE,7,1,Board A,2.0.0,2026-12-01*2F","expect":{"board":"BOARDA","cap":"CAPS","kind":"HERE","nonce":"7","protocol":1,"name":"Board A","firmware":"2.0.0","firmware_date":"2026-12-01"}}
+{"dir":"reply","line":"CAPI,BOARDA,CAPS,HERE,7,1,Board A,2.0.0,*22","expect":{"board":"BOARDA","cap":"CAPS","kind":"HERE","nonce":"7","protocol":1,"name":"Board A","firmware":"2.0.0","firmware_date":null}}
+{"dir":"reply","line":"CAPI,BOARDA,CAPS,HERE,7,1,Board A,2.0.0,Dec 1 2026*64","expect":{"board":"BOARDA","cap":"CAPS","kind":"HERE","nonce":"7","protocol":1,"name":"Board A","firmware":"2.0.0","firmware_date":null}}
+{"dir":"reply","line":"CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,2026-12-01,0,Board A*DE","expect":{"board":"BOARDA","cap":"CAPS","kind":"HDR","protocol":1,"board_type":"ESP32-C3","firmware":"2.0.0","firmware_date":"2026-12-01","dirty":false,"name":"Board A"}}
+{"dir":"reply","line":"CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,,1,Board A,somethingnew*6E","expect":{"board":"BOARDA","cap":"CAPS","kind":"HDR","protocol":1,"board_type":"ESP32-C3","firmware":"2.0.0","firmware_date":null,"dirty":true,"name":"Board A"}}
 {"dir":"reply","line":"CAPI,BOARDA,CAPS,DESC,Panels and arms, on a Maestro.*39","expect":{"board":"BOARDA","cap":"CAPS","kind":"DESC","description":"Panels and arms, on a Maestro."}}
 {"dir":"reply","line":"CAPI,BOARDA,CAPS,DESC,Rated 5*, see notes*8D","expect":{"board":"BOARDA","cap":"CAPS","kind":"DESC","description":"Rated 5*, see notes"}}
 {"dir":"reply","line":"CAPI,BOARDA,CAPS,CAP,SERVO,1,19*F2","expect":{"board":"BOARDA","cap":"CAPS","kind":"CAP","name":"SERVO","version":1,"count":19}}
