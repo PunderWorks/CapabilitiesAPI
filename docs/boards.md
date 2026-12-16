@@ -24,3 +24,10 @@ boards, ids and wiring are documented in that droid's own repos, not here.
   client's port or node.
 - **Whole lines:** a bridge must forward whole lines, so replies from different boards can
   interleave without damaging one another.
+- **One path to a board:** if a bridge would forward a request onto several paths that reach the
+  same board, for example a mesh broadcast and a serial port, do one of these:
+  - set the bridge to use one path;
+  - have the board listen for `QC` on only one path.
+
+  Copies on two paths can arrive out of order, and a late copy of an older write undoes a newer
+  one.

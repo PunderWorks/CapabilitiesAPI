@@ -55,6 +55,12 @@ capability.
   line arrives: `END`, `OK` or `ERR`.
 - A request has no id, so a reply echoes the verb and the index it answers.
 - A client finds boards and their ids with the roll call, rather than knowing them in advance.
+- **One path per board:** a client must send every request except `WHO?` only on the port of that
+  board's latest `HERE`. Only `WHO?` goes out on every port.
+  - Copies of a request on two paths can arrive out of order: a slow serial bridge can deliver a
+    copy hundreds of ms late.
+  - A late copy of an older write then undoes a newer one. For example, a late `MOVE,0,Open`
+    lands after `MOVE,0,Closed`.
 - A client gives up after 500 ms with no line from that board, and marks the board "not
   reporting".
 - A board that never answers, such as one on a one-way wire, is "not reporting". The client keeps
@@ -65,14 +71,19 @@ capability.
   one before within 500 ms.
 
 **A request that arrives twice:**
-- A board with two inbound paths may get the same request on both, and answer it twice.
-- For `WHO?`, the nonce prevents that.
-- For the rest, it's harmless:
-  - `SET`, `MOVE`, `HOME`, `RELAX`, `RESET` and `SAVE` give the same result when repeated.
-  - The client ignores lines from a board that has no request outstanding, such as a second `OK`
-    after it has matched the first.
-- A board with two paths that can both carry the same request should listen for `QC` on only one
-  of them, if it can.
+- A client sends each request on one path, but a bridge may still forward it onto several paths to
+  the same board, for example onto both a mesh and a serial port.
+- For `WHO?`, the nonce stops the board answering twice.
+- For other requests, the copies can arrive out of order and undo newer writes, as above.
+  Requests carry no sequence number, because there's no room in 63 characters.
+- **Prevention:**
+  - A board with two paths that can both carry the same request should listen for `QC` on only
+    one of them. For example, it can use its mesh while the mesh is up, and its serial port
+    otherwise.
+  - A bridge should forward a request onto only one path to a given board
+    ([boards.md](boards.md#bridges-between-a-board-and-the-client)).
+- The client ignores lines from a board that has no request outstanding, such as a second `OK`
+  after it has matched the first.
 
 **Collisions:**
 - Only the roll call goes to every board, and its reply is a single line.
@@ -148,9 +159,9 @@ QC,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
 - It ignores a `HERE` line whose nonce isn't the current round's.
 - It combines the rounds, so a reply lost in one round turns up in another. Two rounds take
   1.5 s.
-- It records which port each board answered on in the latest round, and sends that board's later
-  requests there. A board with two paths may answer on a different one in each round. That's not
-  an error.
+- It records which port each board answered on in the latest round, and must send that board's
+  later requests there only (see "One path per board" above). A board with two paths may answer
+  on a different one in each round. That's not an error.
 
 **Duplicate ids:**
 - What counts as a duplicate: two `HERE` lines with the same id and the same nonce, on the same
