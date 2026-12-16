@@ -1,0 +1,310 @@
+#include "capabilities/board.h"
+
+#include <string.h>
+
+namespace capabilities {
+
+namespace {
+
+const uint8_t kCapabilityVersion = 1;
+
+// The flag capabilities, in the order discovery lists them.
+struct FlagCapability {
+  uint8_t flag;
+  const char* name;
+};
+const FlagCapability kFlagCapabilities[] = {
+    {kOtaFlag, "OTA"}, {kCanFirmwareFlag, "CANFW"}, {kWifiApFlag, "WIFIAP"}};
+
+Answer nothing() { return Answer{0, false, false}; }
+
+uint16_t lowEnd(const ServoRecord& servo) {
+  return servo.closedUs < servo.openUs ? servo.closedUs : servo.openUs;
+}
+
+uint16_t highEnd(const ServoRecord& servo) {
+  return servo.closedUs < servo.openUs ? servo.openUs : servo.closedUs;
+}
+
+bool isWrite(Verb verb) {
+  return verb == Verb::kSet || verb == Verb::kSave || verb == Verb::kReset ||
+         verb == Verb::kMove || verb == Verb::kHome || verb == Verb::kRelax;
+}
+
+}  // namespace
+
+uint16_t percentToUs(const ServoRecord& servo, uint8_t percent) {
+  int32_t closed = servo.closedUs;
+  int32_t span = static_cast<int32_t>(servo.openUs) - closed;
+  // Rounds to the nearest µs, either way round.
+  int32_t offset = span * percent;
+  offset = (offset + (offset >= 0 ? 50 : -50)) / 100;
+  return static_cast<uint16_t>(closed + offset);
+}
+
+uint16_t moveDurationMs(const ServoRecord& servo, uint16_t fromUs, uint16_t toUs, uint16_t speedMs) {
+  uint32_t travel = highEnd(servo) - lowEnd(servo);
+  if (travel == 0) return 0;
+  uint32_t delta = fromUs > toUs ? fromUs - toUs : toUs - fromUs;
+  uint32_t ms = (delta * speedMs + travel / 2) / travel;
+  return static_cast<uint16_t>(ms > 65535 ? 65535 : ms);
+}
+
+Board::Board(const BoardDescription& description, ServoHandler* servos, CommandHandler* commands,
+             uint16_t configRev)
+    : description_(description),
+      servos_(servos),
+      commands_(commands),
+      configRev_(configRev),
+      dirty_(false) {
+  lastNonce_[0] = '\0';
+}
+
+void Board::settingsChanged() {
+  ++configRev_;  // wraps from 65535 to 0
+  dirty_ = true;
+}
+
+uint8_t Board::capabilityMask() const {
+  return static_cast<uint8_t>((servos_ ? kServoCapability : 0) | (commands_ ? kCmdCapability : 0));
+}
+
+BoardInfo Board::info() const {
+  BoardInfo info = BoardInfo();
+  info.protocol = kProtocolVersion;
+  info.boardType = Span::of(description_.boardType);
+  info.firmware = Span::of(description_.firmware);
+  info.firmwareDate = Span::of(description_.firmwareDate);
+  info.hasConfigRev = true;
+  info.configRev = configRev_;
+  info.dirty = dirty_;
+  info.name = Span::of(description_.name);
+  return info;
+}
+
+Reply Board::baseReply(const Request& request, ReplyKind kind) const {
+  Reply reply = Reply();
+  reply.board = Span::of(description_.id);
+  reply.capabilityName = request.capabilityName;
+  reply.capability = request.capability;
+  reply.kind = kind;
+  return reply;
+}
+
+Answer Board::write(const Reply& reply, bool more, char* out, size_t outSize) const {
+  // A line that can't be written (a handler gave a field over its limit) is
+  // sent as nothing.
+  return Answer{formatReply(reply, out, outSize), more, false};
+}
+
+Answer Board::error(const Request& request, ErrorReason reason, char* out, size_t outSize) const {
+  Reply reply = baseReply(request, ReplyKind::kError);
+  reply.verb = request.verbName;
+  reply.hasIndex = request.hasIndex;
+  reply.index = request.index;
+  reply.reason = reason;
+  return write(reply, false, out, outSize);
+}
+
+Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out, size_t outSize) {
+  Request request;
+  RequestStatus status = parseRequest(line, size, description_.id, capabilityMask(), request);
+  if (status == RequestStatus::kIgnore) return nothing();
+  if (status == RequestStatus::kError) {
+    return lineIndex == 0 ? error(request, request.reason, out, outSize) : nothing();
+  }
+
+  switch (request.verb) {
+    case Verb::kWho:
+      return rollCall(request, lineIndex, out, outSize);
+    case Verb::kCapsQuery:
+      return discovery(request, lineIndex, out, outSize);
+    case Verb::kList:
+      return request.capability == Capability::kServo ? listServos(request, lineIndex, out, outSize)
+                                                      : listCommands(request, lineIndex, out, outSize);
+    default:
+      break;
+  }
+  // A write has a one-line reply, and is carried out only at line 0, so a
+  // later page never runs it again.
+  if (!isWrite(request.verb) || lineIndex != 0) return nothing();
+  return servoWrite(request, out, outSize);
+}
+
+Answer Board::rollCall(const Request& request, uint8_t lineIndex, char* out, size_t outSize) {
+  if (lineIndex != 0) return nothing();
+  // Each nonce is answered once, on the path it arrived on first.
+  if (request.nonce.equals(lastNonce_)) return nothing();
+  memcpy(lastNonce_, request.nonce.data, request.nonce.size);
+  lastNonce_[request.nonce.size] = '\0';
+
+  Reply reply = baseReply(request, ReplyKind::kHere);
+  reply.nonce = request.nonce;
+  reply.info = info();
+  Answer answer = write(reply, false, out, outSize);
+  answer.rollCall = true;
+  return answer;
+}
+
+// HDR, DESC if there is a description, a CAP line per capability, END.
+Answer Board::discovery(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const {
+  bool hasDescription = description_.description && description_.description[0] != '\0';
+  uint8_t line = 0;
+  if (lineIndex == line++) {
+    Reply reply = baseReply(request, ReplyKind::kHeader);
+    reply.info = info();
+    return write(reply, true, out, outSize);
+  }
+  if (hasDescription && lineIndex == line++) {
+    Reply reply = baseReply(request, ReplyKind::kDescription);
+    reply.text = Span::of(description_.description);
+    return write(reply, true, out, outSize);
+  }
+
+  Reply cap = baseReply(request, ReplyKind::kCapability);
+  cap.entry.version = kCapabilityVersion;
+  if (servos_ && lineIndex == line++) {
+    cap.entry.name = Span::of(capabilityName(Capability::kServo));
+    cap.entry.hasCount = true;
+    cap.entry.count = servos_->servoCount();
+    return write(cap, true, out, outSize);
+  }
+  if (commands_ && lineIndex == line++) {
+    cap.entry.name = Span::of(capabilityName(Capability::kCmd));
+    cap.entry.hasCount = true;
+    cap.entry.count = commands_->commandCount();
+    return write(cap, true, out, outSize);
+  }
+  for (const FlagCapability& flag : kFlagCapabilities) {
+    if ((description_.flags & flag.flag) && lineIndex == line++) {
+      cap.entry.name = Span::of(flag.name);
+      return write(cap, true, out, outSize);
+    }
+  }
+  if (lineIndex == line) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  return nothing();
+}
+
+// A REC line per servo (or for servo n), then END.
+Answer Board::listServos(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const {
+  uint8_t count = servos_->servoCount();
+  uint8_t first = 0;
+  uint8_t records = count;
+  if (request.hasIndex) {
+    if (request.index >= count) {
+      return lineIndex == 0 ? error(request, ErrorReason::kIndex, out, outSize) : nothing();
+    }
+    first = request.index;
+    records = 1;
+  }
+  if (lineIndex < records) {
+    Reply reply = baseReply(request, ReplyKind::kRecord);
+    reply.servo = ServoRecord();
+    servos_->servoRecord(static_cast<uint8_t>(first + lineIndex), reply.servo);
+    reply.servo.index = static_cast<uint8_t>(first + lineIndex);
+    return write(reply, true, out, outSize);
+  }
+  if (lineIndex == records) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  return nothing();
+}
+
+// For each command (or command n), a REC line and, if it has a description,
+// a DESC line. Then END.
+Answer Board::listCommands(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const {
+  uint8_t count = commands_->commandCount();
+  uint8_t first = 0;
+  uint8_t last = count;  // one past
+  if (request.hasIndex) {
+    if (request.index >= count) {
+      return lineIndex == 0 ? error(request, ErrorReason::kIndex, out, outSize) : nothing();
+    }
+    first = request.index;
+    last = static_cast<uint8_t>(first + 1);
+  }
+  // Walks the commands to find which one line `lineIndex` belongs to, since a
+  // command takes one line or two.
+  uint16_t line = 0;
+  for (uint8_t index = first; index < last; ++index) {
+    Reply reply = baseReply(request, ReplyKind::kRecord);
+    Span description = Span();
+    commands_->commandRecord(index, reply.command, description);
+    reply.command.index = index;
+    if (lineIndex == line++) return write(reply, true, out, outSize);
+    if (!description.empty() && lineIndex == line++) {
+      Reply desc = baseReply(request, ReplyKind::kDescription);
+      desc.hasIndex = true;
+      desc.index = index;
+      desc.text = description;
+      return write(desc, true, out, outSize);
+    }
+  }
+  if (lineIndex == line) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  return nothing();
+}
+
+Answer Board::servoWrite(const Request& request, char* out, size_t outSize) {
+  bool needsServo = request.verb == Verb::kSet || request.verb == Verb::kMove;
+  bool oneServo = request.hasIndex && request.index != kAllItems;
+  if (oneServo && request.index >= servos_->servoCount()) {
+    return error(request, ErrorReason::kIndex, out, outSize);
+  }
+
+  Result result = Result::success();
+  if (needsServo) {
+    ServoRecord servo = ServoRecord();
+    servos_->servoRecord(request.index, servo);
+    if (servo.flags.contains('M')) return error(request, ErrorReason::kManaged, out, outSize);
+  }
+  switch (request.verb) {
+    case Verb::kSet:
+      result = servos_->setServo(request.index, request);
+      if (result.ok) settingsChanged();
+      break;
+    case Verb::kMove:
+      result = moveServo(request);
+      break;
+    case Verb::kHome:
+      result = servos_->homeServos();
+      break;
+    case Verb::kRelax:
+      result = servos_->relaxServos(request.index);
+      break;
+    case Verb::kReset:
+      result = servos_->resetServos(request.index);
+      if (result.ok) settingsChanged();
+      break;
+    default:  // kSave
+      result = servos_->saveServos();
+      if (result.ok) settingsSaved();
+      break;
+  }
+  if (!result.ok) return error(request, result.reason, out, outSize);
+
+  Reply reply = baseReply(request, ReplyKind::kOk);
+  reply.verb = request.verbName;
+  reply.hasIndex = request.hasIndex;
+  reply.index = request.index;
+  return write(reply, false, out, outSize);
+}
+
+Result Board::moveServo(const Request& request) {
+  ServoRecord servo = ServoRecord();
+  servos_->servoRecord(request.index, servo);
+  ServoMove move = ServoMove();
+  move.hasMs = request.hasMs;
+  move.ms = request.ms;
+  if (request.unit == MoveUnit::kPercent) {
+    move.percent = true;
+    move.percentValue = static_cast<uint8_t>(request.value);
+    move.us = percentToUs(servo, move.percentValue);
+  } else {
+    // No move goes past either end.
+    if (request.value < lowEnd(servo) || request.value > highEnd(servo)) {
+      return Result::failure(ErrorReason::kRange);
+    }
+    move.us = request.value;
+  }
+  return servos_->moveServo(request.index, move);
+}
+
+}  // namespace capabilities

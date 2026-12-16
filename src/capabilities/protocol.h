@@ -16,6 +16,9 @@ constexpr uint8_t kProtocolVersion = 1;
 // Line limits, checksum included, terminator not.
 constexpr size_t kMaxRequestLength = 63;
 constexpr size_t kMaxReplyLength = 179;
+// The longest HERE line any board can send (docs/serial.md, worst-case
+// lengths), so a board can hold one back for its roll-call delay.
+constexpr size_t kMaxHereLength = 108;
 // Buffer sizes that hold a line at its limit plus a NUL.
 constexpr size_t kRequestBufferSize = kMaxRequestLength + 1;
 constexpr size_t kReplyBufferSize = kMaxReplyLength + 1;

@@ -76,7 +76,7 @@ passes only if every other job succeeded or was skipped. Add any new job to its 
 that job won't block merges. Pin PlatformIO platforms by exact version or release URL: unpinned
 platforms share one cache slot on Jessica's machine.
 
-The board builds compile `examples/answer_roll_call` for each supported target. When a new example
+The board builds compile `examples/servo_board` for each supported target. When a new example
 exercises more of the library, add it to those builds.
 
 ## Git workflow

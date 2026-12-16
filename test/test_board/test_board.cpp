@@ -1,0 +1,338 @@
+// Board: answering requests from a board's description and handlers.
+
+#include <stdio.h>
+#include <string.h>
+#include <unity.h>
+
+#include "capabilities/board.h"
+#include "capabilities/checksum.h"
+#include "capabilities/line_reader.h"
+
+using namespace capabilities;
+
+namespace {
+
+struct FakeServo {
+  const char* channel;
+  const char* flags;
+  uint16_t closedUs;
+  uint16_t openUs;
+  char label[kMaxLabelLength + 1];
+};
+
+class FakeServos : public ServoHandler {
+ public:
+  FakeServo servos[3] = {
+      {"M0", "P", 1000, 2000, "Panel 1"},
+      {"M1", "M", 1500, 1500, "Holo"},
+      {"M2", "", 2100, 900, "Arm"},
+  };
+  Result nextResult = Result::success();
+  int calls = 0;
+  char lastCall[64] = "";
+  ServoMove lastMove = ServoMove();
+
+  uint8_t servoCount() override { return 3; }
+  void servoRecord(uint8_t index, ServoRecord& record) override {
+    const FakeServo& s = servos[index];
+    record.index = 99;  // the board puts in the right index
+    record.channel = Span::of(s.channel);
+    record.group = Span::of("Body");
+    record.flags = Span::of(s.flags);
+    record.closedUs = s.closedUs;
+    record.openUs = s.openUs;
+    record.speedMs = 500;
+    record.state = ServoState::kIdle;
+    record.label = Span::of(s.label);
+  }
+  Result setServo(uint8_t index, const Request& request) override {
+    if (nextResult.ok && request.field == ServoField::kLabel) {
+      memcpy(servos[index].label, request.text.data, request.text.size);
+      servos[index].label[request.text.size] = '\0';
+    }
+    return record("set %u %s", index, servoFieldName(request.field));
+  }
+  Result moveServo(uint8_t index, const ServoMove& move) override {
+    lastMove = move;
+    return record("move %u %u", index, move.us);
+  }
+  Result homeServos() override { return record("home", 0, ""); }
+  Result relaxServos(uint8_t index) override { return record("relax %u", index, ""); }
+  Result resetServos(uint8_t index) override { return record("reset %u", index, ""); }
+  Result saveServos() override { return record("save", 0, ""); }
+
+ private:
+  template <typename T>
+  Result record(const char* format, unsigned index, T detail) {
+    snprintf(lastCall, sizeof(lastCall), format, index, detail);
+    ++calls;
+    return nextResult;
+  }
+};
+
+class FakeCommands : public CommandHandler {
+ public:
+  uint8_t commandCount() override { return 3; }
+  void commandRecord(uint8_t index, CommandRecord& record, Span& description) override {
+    static const char* const kCommands[] = {":OP01", ":SE01", "@1T5"};
+    static const char* const kDescriptions[] = {"Open panel 1", "", "Scream, then stop"};
+    record.command = Span::of(kCommands[index]);
+    record.hasDuration = index == 1;
+    record.durationMs = 2500;
+    description = Span::of(kDescriptions[index]);
+  }
+};
+
+BoardDescription description(const char* text, uint8_t flags) {
+  return BoardDescription{"BOARDA", "Board A", "ESP32-C3", "2.0.0+g3d811a2", "2026-12-01", text, flags};
+}
+
+// Every line of the answer to `request`, without checksums, joined by `|`.
+// Empty lines show as `-`.
+const char* ask(Board& board, const char* request, uint8_t from = 0) {
+  static char lines[2048];
+  lines[0] = '\0';
+  char out[kReplyBufferSize];
+  for (uint8_t index = from;; ++index) {
+    Answer answer = board.answer(request, strlen(request), index, out, sizeof(out));
+    if (lines[0]) strcat(lines, "|");
+    if (answer.length == 0) {
+      strcat(lines, "-");
+    } else {
+      TEST_ASSERT_EQUAL(strlen(out), answer.length);
+      size_t body = 0;
+      TEST_ASSERT_EQUAL(ChecksumStatus::kValid, checkChecksum(out, answer.length, body));
+      strncat(lines, out, body);
+    }
+    if (!answer.more) break;
+  }
+  return lines;
+}
+
+FakeServos servos;
+FakeCommands commands;
+
+void test_roll_call(void) {
+  Board board(description("", 0), &servos, &commands, 12);
+  char out[kReplyBufferSize];
+  const char who[] = "CAPI,*,WHO?,7";
+  Answer answer = board.answer(who, strlen(who), 0, out, sizeof(out));
+  TEST_ASSERT_TRUE(answer.rollCall);
+  TEST_ASSERT_FALSE(answer.more);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,CAPS,HERE,8,1,Board A,2.0.0+g3d811a2,2026-12-01,12",
+                           ask(board, "CAPI,BOARDA,WHO?,8"));
+  // A nonce is answered once, wherever its copies arrive.
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,WHO?,8"));
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,*,WHO?,8"));
+  // Not on a later page.
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,*,WHO?,9", 1));
+  // A WHO? to this board without a nonce.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,CAPS,ERR,WHO?,-,syntax", ask(board, "CAPI,BOARDA,WHO?"));
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,WHO?", 1));
+  // Not for this board.
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,OTHER,WHO?,3"));
+}
+
+void test_discovery(void) {
+  Board full(description("Panels, on a Maestro.", kOtaFlag | kCanFirmwareFlag | kWifiApFlag),
+             &servos, &commands, 0);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|"
+      "CAPI,BOARDA,CAPS,DESC,Panels, on a Maestro.|"
+      "CAPI,BOARDA,CAPS,CAP,SERVO,1,3|CAPI,BOARDA,CAPS,CAP,CMD,1,3|"
+      "CAPI,BOARDA,CAPS,CAP,OTA,1|CAPI,BOARDA,CAPS,CAP,CANFW,1|CAPI,BOARDA,CAPS,CAP,WIFIAP,1|"
+      "CAPI,BOARDA,CAPS,END",
+      ask(full, "CAPI,BOARDA,CAPS?"));
+  // Paging from the middle, and past the end.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,CAPS,CAP,WIFIAP,1|CAPI,BOARDA,CAPS,END",
+                           ask(full, "CAPI,BOARDA,CAPS?", 6));
+  TEST_ASSERT_EQUAL_STRING("-", ask(full, "CAPI,BOARDA,CAPS?", 8));
+
+  Board bare(description(nullptr, 0), nullptr, nullptr, 0);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|CAPI,BOARDA,CAPS,END",
+      ask(bare, "CAPI,BOARDA,CAPS?"));
+  // A board without servos or commands doesn't answer for them.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,LIST?,-,unknown", ask(bare, "CAPI,BOARDA,SERVO,LIST?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,CMD,ERR,LIST?,-,unknown", ask(bare, "CAPI,BOARDA,CMD,LIST?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LASER,ERR,FIRE,-,unknown", ask(bare, "CAPI,BOARDA,LASER,FIRE"));
+}
+
+void test_list_servos(void) {
+  Board board(description("", 0), &servos, &commands, 0);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,SERVO,REC,0,M0,Body,0,P,1000,2000,500,,idle,Panel 1|"
+      "CAPI,BOARDA,SERVO,REC,1,M1,Body,0,M,1500,1500,500,,idle,Holo|"
+      "CAPI,BOARDA,SERVO,REC,2,M2,Body,0,,2100,900,500,,idle,Arm|"
+      "CAPI,BOARDA,SERVO,END",
+      ask(board, "CAPI,BOARDA,SERVO,LIST?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,REC,2,M2,Body,0,,2100,900,500,,idle,Arm|CAPI,BOARDA,SERVO,END",
+                           ask(board, "CAPI,BOARDA,SERVO,LIST?,2"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,LIST?,3,index", ask(board, "CAPI,BOARDA,SERVO,LIST?,3"));
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,SERVO,LIST?,3", 1));
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,SERVO,LIST?", 5));
+}
+
+void test_list_commands(void) {
+  Board board(description("", 0), &servos, &commands, 0);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CMD,REC,0,,:OP01|CAPI,BOARDA,CMD,DESC,0,Open panel 1|"
+      "CAPI,BOARDA,CMD,REC,1,2500,:SE01|"
+      "CAPI,BOARDA,CMD,REC,2,,@1T5|CAPI,BOARDA,CMD,DESC,2,Scream, then stop|"
+      "CAPI,BOARDA,CMD,END",
+      ask(board, "CAPI,BOARDA,CMD,LIST?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,CMD,REC,2,,@1T5|CAPI,BOARDA,CMD,DESC,2,Scream, then stop|CAPI,BOARDA,CMD,END",
+                           ask(board, "CAPI,BOARDA,CMD,LIST?,2"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,CMD,REC,1,2500,:SE01|CAPI,BOARDA,CMD,END",
+                           ask(board, "CAPI,BOARDA,CMD,LIST?,1"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,CMD,ERR,LIST?,9,index", ask(board, "CAPI,BOARDA,CMD,LIST?,9"));
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,CMD,LIST?,9", 1));
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,CMD,LIST?", 6));
+}
+
+void test_writes(void) {
+  FakeServos fake;
+  Board board(description("", 0), &fake, nullptr, 65535);
+
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,SET,0", ask(board, "CAPI,BOARDA,SERVO,SET,0,LABEL,Door"));
+  TEST_ASSERT_EQUAL_STRING("set 0 LABEL", fake.lastCall);
+  TEST_ASSERT_EQUAL_STRING("Door", fake.servos[0].label);
+  // SET changes config_rev, which wraps, and sets dirty; SAVE clears dirty.
+  TEST_ASSERT_EQUAL(0, board.configRev());
+  TEST_ASSERT_TRUE(board.dirty());
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,SAVE,-", ask(board, "CAPI,BOARDA,SERVO,SAVE"));
+  TEST_ASSERT_FALSE(board.dirty());
+  TEST_ASSERT_EQUAL(0, board.configRev());
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,RESET,-", ask(board, "CAPI,BOARDA,SERVO,RESET,*"));
+  TEST_ASSERT_EQUAL_STRING("reset 255", fake.lastCall);
+  TEST_ASSERT_EQUAL(1, board.configRev());
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,RELAX,2", ask(board, "CAPI,BOARDA,SERVO,RELAX,2"));
+  TEST_ASSERT_EQUAL_STRING("relax 2", fake.lastCall);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,HOME,-", ask(board, "CAPI,BOARDA,SERVO,HOME"));
+  TEST_ASSERT_EQUAL_STRING("home", fake.lastCall);
+  TEST_ASSERT_EQUAL(1, board.configRev());  // MOVE, HOME and RELAX change no setting
+
+  // A write runs only at line 0, so a later page never repeats it.
+  int calls = fake.calls;
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,SERVO,HOME", 1));
+  TEST_ASSERT_EQUAL(calls, fake.calls);
+
+  // Checks the board makes before calling the handler.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,SET,3,index", ask(board, "CAPI,BOARDA,SERVO,SET,3,OPEN,1"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVE,1,managed", ask(board, "CAPI,BOARDA,SERVO,MOVE,1,50%"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,SET,1,managed",
+                           ask(board, "CAPI,BOARDA,SERVO,SET,1,SPEED,5"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,RELAX,5,index", ask(board, "CAPI,BOARDA,SERVO,RELAX,5"));
+  TEST_ASSERT_EQUAL(calls, fake.calls);
+  // A malformed request: ERR at line 0, nothing after.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVE,0,range", ask(board, "CAPI,BOARDA,SERVO,MOVE,0,101%"));
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,SERVO,MOVE,0,101%", 1));
+
+  // The handler's own refusal.
+  fake.nextResult = Result::failure(ErrorReason::kReadonly);
+  uint16_t rev = board.configRev();
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,SET,0,readonly",
+                           ask(board, "CAPI,BOARDA,SERVO,SET,0,GROUP,Head"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,RESET,0,readonly", ask(board, "CAPI,BOARDA,SERVO,RESET,0"));
+  TEST_ASSERT_EQUAL(rev, board.configRev());
+  fake.nextResult = Result::failure(ErrorReason::kStorage);
+  board.settingsChanged();
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,SAVE,-,storage", ask(board, "CAPI,BOARDA,SERVO,SAVE"));
+  TEST_ASSERT_TRUE(board.dirty());
+}
+
+void test_moves(void) {
+  FakeServos fake;
+  Board board(description("", 0), &fake, nullptr, 0);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,MOVE,0", ask(board, "CAPI,BOARDA,SERVO,MOVE,0,25%,300"));
+  TEST_ASSERT_EQUAL(1250, fake.lastMove.us);
+  TEST_ASSERT_TRUE(fake.lastMove.percent);
+  TEST_ASSERT_EQUAL(25, fake.lastMove.percentValue);
+  TEST_ASSERT_TRUE(fake.lastMove.hasMs);
+  TEST_ASSERT_EQUAL(300, fake.lastMove.ms);
+  // Servo 2 is mounted the other way round: closed 2100, open 900.
+  ask(board, "CAPI,BOARDA,SERVO,MOVE,2,100%");
+  TEST_ASSERT_EQUAL(900, fake.lastMove.us);
+  ask(board, "CAPI,BOARDA,SERVO,MOVE,2,0%");
+  TEST_ASSERT_EQUAL(2100, fake.lastMove.us);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,MOVE,2", ask(board, "CAPI,BOARDA,SERVO,MOVE,2,900"));
+  TEST_ASSERT_FALSE(fake.lastMove.percent);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVE,2,range", ask(board, "CAPI,BOARDA,SERVO,MOVE,2,899"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVE,2,range", ask(board, "CAPI,BOARDA,SERVO,MOVE,2,2101"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,MOVE,2", ask(board, "CAPI,BOARDA,SERVO,MOVE,2,2100"));
+}
+
+void test_servo_math(void) {
+  ServoRecord servo = ServoRecord();
+  servo.closedUs = 2100;
+  servo.openUs = 900;
+  TEST_ASSERT_EQUAL(2100, percentToUs(servo, 0));
+  TEST_ASSERT_EQUAL(1500, percentToUs(servo, 50));
+  TEST_ASSERT_EQUAL(1488, percentToUs(servo, 51));  // 2100 - 612
+  TEST_ASSERT_EQUAL(900, percentToUs(servo, 100));
+  servo.closedUs = 1000;
+  servo.openUs = 1003;
+  TEST_ASSERT_EQUAL(1002, percentToUs(servo, 50));  // 1.5 rounds up
+  // |Δus| / |open - closed| × speed_ms
+  servo.openUs = 2000;
+  TEST_ASSERT_EQUAL(250, moveDurationMs(servo, 1500, 1250, 1000));
+  TEST_ASSERT_EQUAL(1000, moveDurationMs(servo, 1000, 2000, 1000));
+  TEST_ASSERT_EQUAL(65535, moveDurationMs(servo, 0, 65535, 65535));
+  servo.openUs = 1000;
+  TEST_ASSERT_EQUAL(0, moveDurationMs(servo, 1000, 2000, 1000));
+}
+
+void test_unwritable_line(void) {
+  // A handler that gives a field over its limit: that line is sent as nothing.
+  FakeServos fake;
+  strcpy(fake.servos[0].label, "Label=bad");
+  Board board(description("", 0), &fake, nullptr, 0);
+  TEST_ASSERT_EQUAL_STRING("-|CAPI,BOARDA,SERVO,END", ask(board, "CAPI,BOARDA,SERVO,LIST?,0"));
+}
+
+void test_line_reader(void) {
+  LineReader reader;
+  const char input[] = "\r\nCAPI,*,WHO?,7\r\n\nA\n";
+  const char* lines[4];
+  char copies[4][kRequestBufferSize];
+  int count = 0;
+  for (const char* c = input; *c; ++c) {
+    if (reader.feed(*c)) {
+      TEST_ASSERT_EQUAL(strlen(reader.line()), reader.size());
+      strcpy(copies[count], reader.line());
+      lines[count] = copies[count];
+      ++count;
+    }
+  }
+  TEST_ASSERT_EQUAL(2, count);
+  TEST_ASSERT_EQUAL_STRING("CAPI,*,WHO?,7", lines[0]);
+  TEST_ASSERT_EQUAL_STRING("A", lines[1]);
+
+  // 63 characters make a line; 64 are dropped whole.
+  for (size_t length = 63; length <= 64; ++length) {
+    for (size_t i = 0; i < length; ++i) TEST_ASSERT_FALSE(reader.feed('x'));
+    TEST_ASSERT_EQUAL(length == 63, reader.feed('\n'));
+  }
+  TEST_ASSERT_FALSE(reader.feed('y'));
+  TEST_ASSERT_TRUE(reader.feed('\r'));
+  TEST_ASSERT_EQUAL_STRING("y", reader.line());
+}
+
+}  // namespace
+
+void setUp(void) {}
+void tearDown(void) {}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_roll_call);
+  RUN_TEST(test_discovery);
+  RUN_TEST(test_list_servos);
+  RUN_TEST(test_list_commands);
+  RUN_TEST(test_writes);
+  RUN_TEST(test_moves);
+  RUN_TEST(test_servo_math);
+  RUN_TEST(test_unwritable_line);
+  RUN_TEST(test_line_reader);
+  return UNITY_END();
+}
