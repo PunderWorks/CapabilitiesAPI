@@ -5,6 +5,7 @@
 
 #include "capabilities/board.h"
 #include "capabilities/checksum.h"
+#include "capabilities/client.h"
 #include "capabilities/line_reader.h"
 #include "capabilities/line_writer.h"
 #include "capabilities/protocol.h"
@@ -14,4 +15,5 @@
 
 #ifdef ARDUINO
 #include "capabilities/arduino/stream_board.h"
+#include "capabilities/arduino/stream_client.h"
 #endif

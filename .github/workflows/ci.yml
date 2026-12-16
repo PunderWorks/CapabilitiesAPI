@@ -59,7 +59,7 @@ jobs:
           retention-days: 30
 
   # ── Board compile checks ──────────────────────────────────────────────────
-  # Builds examples/servo_board for every supported target. Platforms are
+  # Builds every sketch in examples/ for every supported target. Platforms are
   # pinned by exact version (an unpinned platform shares one cache slot). The
   # frameworks' own headers warn under -Wextra, so not -Werror: fail on any
   # warning from outside the platform's packages, i.e. from the library or
@@ -99,12 +99,18 @@ jobs:
       - name: Install PlatformIO Core
         run: pip install --upgrade platformio
 
-      - name: Build examples/servo_board
+      - name: Build the examples
         run: |
-          pio ci examples/servo_board --lib . --board "${{ matrix.board }}" \
-            -O "platform=${{ matrix.platform }}" -O "framework=arduino" -O "build_flags=-Wall -Wextra" \
-            2>&1 | tee build.log
-          exit "${PIPESTATUS[0]}"
+          : > build.log
+          for example in examples/*/; do
+            echo "::group::$example"
+            pio ci "$example" --lib . --board "${{ matrix.board }}" \
+              -O "platform=${{ matrix.platform }}" -O "framework=arduino" -O "build_flags=-Wall -Wextra" \
+              2>&1 | tee -a build.log
+            status="${PIPESTATUS[0]}"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then exit "$status"; fi
+          done
 
       - name: Fail on library warnings
         run: |
