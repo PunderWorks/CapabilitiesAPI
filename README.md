@@ -88,8 +88,16 @@ The PunderCAN adapters are in `capabilities/pundercan/exchange.h`, which `Capabi
 doesn't include: a sketch that uses CAN includes it and lists PunderCAN in its dependencies.
 `Board::answer()` keeps no state between the lines of a reply, so one `Board` serves serial and CAN
 at once. [examples/can_board](examples/can_board) and
-[examples/can_find_boards](examples/can_find_boards) show both sides on an ESP32. Until PunderCAN
-v0.4.0 is tagged, use PunderCAN at commit `b4eaec3`, as CI does.
+[examples/can_find_boards](examples/can_find_boards) show both sides on an ESP32. A CAN board needs
+both libraries:
+
+```ini
+lib_deps =
+	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.1.0
+	https://github.com/PunderWorks/PunderCAN.git#v0.4.0
+```
+
+PunderCAN v0.4.0 is the first release with the `punderworks.capi.Exchange` service.
 
 ## Development
 
