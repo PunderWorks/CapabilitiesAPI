@@ -98,7 +98,7 @@ void test_worst_case_lengths(void) {
   Reply here = baseReply(Capability::kCaps, ReplyKind::kHere);
   here.nonce = S("ABCD");
   here.info = longestInfo();
-  TEST_ASSERT_EQUAL(108, formatReply(here, line, sizeof(line)));
+  TEST_ASSERT_EQUAL(kMaxHereLength, formatReply(here, line, sizeof(line)));
 
   Reply header = baseReply(Capability::kCaps, ReplyKind::kHeader);
   header.info = longestInfo();
