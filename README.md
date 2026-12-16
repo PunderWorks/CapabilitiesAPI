@@ -10,8 +10,8 @@ of its own.
 
 ## Status
 
-**v0.1.0 released: the C++ library, both sides, on serial and CAN. The Rust crate has its line
-codec; its board side is next.**
+**v0.2.0: the C++ library, both sides, on serial and CAN, and the Rust crate's line codec. The
+Rust board side is next.**
 
 | Document | Contents |
 |---|---|
@@ -39,7 +39,7 @@ Add it to an environment with a pinned tag:
 
 ```ini
 lib_deps =
-	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.1.0
+	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.2.0
 ```
 
 ### Arduino IDE
@@ -95,7 +95,7 @@ both libraries:
 
 ```ini
 lib_deps =
-	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.1.0
+	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.2.0
 	https://github.com/PunderWorks/PunderCAN.git#v0.4.0
 ```
 
@@ -104,11 +104,11 @@ PunderCAN v0.4.0 is the first release with the `punderworks.capi.Exchange` servi
 ### Rust
 
 [`rust/`](rust) is the `capabilities` crate: `no_std`, no heap, no dependencies. Add it as a git
-dependency with a pinned tag (once a release includes it):
+dependency with a pinned tag:
 
 ```toml
 [dependencies]
-capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "vX.Y.Z" }
+capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "v0.2.0" }
 ```
 
 It has the line codec so far: `parse_request` and `format_reply` for boards, `format_request` and
