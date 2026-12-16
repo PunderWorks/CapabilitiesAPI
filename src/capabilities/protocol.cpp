@@ -7,7 +7,8 @@ namespace {
 const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD"};
 const char* const kVerbNames[] = {"WHO?", "CAPS?", "LIST?", "SET", "SAVE",
                                   "RESET", "MOVE", "HOME", "RELAX"};
-const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP", "REC", "OK", "ERR", "END"};
+const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP", "REC",
+                                       "OK",   "ERR", "END",  "PREFIX"};
 const char* const kServoFieldNames[] = {"CLOSED", "OPEN", "SPEED", "ACCEL", "LABEL", "GROUP"};
 const char* const kServoStateNames[] = {"idle", "moving", "held", "fault"};
 const char* const kErrorReasonNames[] = {"unknown", "syntax",   "index",  "range",

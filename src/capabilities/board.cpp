@@ -194,8 +194,30 @@ Answer Board::discovery(const Request& request, uint8_t lineIndex, char* out, si
       return write(cap, true, out, outSize);
     }
   }
+  for (uint8_t i = 0; i < kMaxPrefixes; ++i) {
+    Span prefix = commandPrefix(i);
+    if (prefix.empty()) break;
+    if (lineIndex == line++) {
+      Reply reply = baseReply(request, ReplyKind::kPrefix);
+      reply.text = prefix;
+      return write(reply, true, out, outSize);
+    }
+  }
   if (lineIndex == line) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
   return nothing();
+}
+
+Span Board::commandPrefix(uint8_t index) const {
+  const char* text = description_.commandPrefixes;
+  if (!text) return Span();
+  for (;;) {
+    while (*text == ' ') ++text;
+    if (*text == '\0') return Span();
+    const char* end = text;
+    while (*end != '\0' && *end != ' ') ++end;
+    if (index-- == 0) return Span::of(text, static_cast<size_t>(end - text));
+    text = end;
+  }
 }
 
 // A REC line per servo (or for servo n), then END.

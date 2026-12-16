@@ -154,6 +154,22 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 - **The language-neutral definition is still the docs and the vectors.** Both implementations keep
   their own copies of the limits and names. The vectors catch a copy that drifts.
 
+### Boards declare their command prefixes
+
+- **Decision:** discovery has a `PREFIX` line for each command prefix the board acts on, after the
+  `CAP` lines: `CAPI,<board>,CAPS,PREFIX,<prefix>`. Up to 8, each 1–8 printable characters with
+  no comma or space. A client routes a command line to the board with the longest matching
+  prefix.
+- **Why:** a controller such as Amidala kept a hand-made table from prefix to board. The CMD list
+  can't replace it: many commands carry a value, and users type commands by hand, so exact
+  matching against CMD records misses both.
+- **Why a line kind, not fields on `CAP,CMD`:** a board may take command lines without a CMD list,
+  a prefix is about the board, not one capability, and appending a variable list to `CAP` would
+  stop `CAP` from ever gaining another field. A reader that predates `PREFIX` skips the lines and
+  still finds `END`.
+- **Why no spaces:** a prefix with a space at either end would be invisible on a screen, and the
+  C++ library takes a board's prefixes as one space-separated string.
+
 ### A `stopped` error reason
 
 - **Decision:** a board refuses Move and Home with `stopped` while its own stop or emergency stop

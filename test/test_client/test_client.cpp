@@ -340,7 +340,7 @@ void test_with_a_board(void) {
   BoardLink link;
   FakeListener events;
   StaticCapiClient<2> client(1, link, events, 7);
-  BoardDescription description = {"BOARDA", "Board A", "ESP32-C3", "2.0.0", "2026-12-01", "", kOtaFlag};
+  BoardDescription description = {"BOARDA", "Board A", "ESP32-C3", "2.0.0", "2026-12-01", "", kOtaFlag, nullptr};
   Board board(description, nullptr, nullptr, 3);
   link.board = &board;
   link.client = &client;

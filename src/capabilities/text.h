@@ -77,4 +77,7 @@ bool isValidDate(Span text);
 // Servo flags: letters A-Z, each at most once.
 bool isValidFlags(Span text);
 
+// A command prefix: 1-8 printable characters, no comma or space.
+bool isValidPrefix(Span text);
+
 }  // namespace capabilities

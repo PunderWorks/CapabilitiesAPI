@@ -126,7 +126,7 @@ class Events : public ClientListener {
 };
 
 BoardDescription describe(const char* id) {
-  BoardDescription description = {id, "Board", "ESP32-S3", "2.0.0", "2026-12-01", "", 0};
+  BoardDescription description = {id, "Board", "ESP32-S3", "2.0.0", "2026-12-01", "", 0, nullptr};
   return description;
 }
 

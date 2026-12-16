@@ -30,6 +30,7 @@ class Commands : public CommandHandler {
 static Commands commands;
 static const BoardDescription kDescription = {
     "BOARDA", "Board A", "Example", "0.1.0", "", "An example board on CAN.", 0,
+    ":",  // command prefixes: its commands start with ":"
 };
 
 static punder_can::Esp32TwaiBus bus;

@@ -34,6 +34,10 @@ pub const MAX_GROUP_LENGTH: usize = 28;
 pub const MAX_LABEL_LENGTH: usize = 24;
 /// A CMD record's command.
 pub const MAX_COMMAND_LENGTH: usize = 63;
+/// A command prefix: 1-8 characters.
+pub const MAX_PREFIX_LENGTH: usize = 8;
+/// The most command prefixes a board declares.
+pub const MAX_PREFIXES: usize = 8;
 /// The highest item index.
 pub const MAX_INDEX: u8 = 254;
 
@@ -113,6 +117,8 @@ named! {
         Error = "ERR",
         /// The last line of a list or discovery.
         End = "END",
+        /// One command prefix the board acts on, in discovery.
+        Prefix = "PREFIX",
     }
 }
 

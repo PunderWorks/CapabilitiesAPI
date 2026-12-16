@@ -258,8 +258,12 @@ CAPI,<board>,CAPS?
 CAPI,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<firmware_date>,<config_rev>,<dirty 0|1>,<name>
 CAPI,<board>,CAPS,DESC,<description>                      (optional)
 CAPI,<board>,CAPS,CAP,<name>,<version>[,<count>]          (one per capability)
+CAPI,<board>,CAPS,PREFIX,<prefix>                          (one per command prefix, optional)
 CAPI,<board>,CAPS,END
 ```
+
+`PREFIX` came after the first release of protocol 1. A reader that predates it ignores those lines,
+as it does any kind it doesn't know.
 
 **Example:**
 ```
@@ -269,6 +273,7 @@ CAPI,<board>,CAPS,END
 < CAPI,BOARDA,CAPS,CAP,SERVO,1,19*F2
 < CAPI,BOARDA,CAPS,CAP,CMD,1,24*2E
 < CAPI,BOARDA,CAPS,CAP,OTA,1*CC
+< CAPI,BOARDA,CAPS,PREFIX,BD:*F6
 < CAPI,BOARDA,CAPS,END*C4
 ```
 
@@ -347,6 +352,7 @@ With every field at its limit, the longest board id (6 characters) and the check
 | `SERVO,REC` reply, with all 26 flag letters | 154 | 179 |
 | `CMD,REC` reply | 96 | 179 |
 | `DESC` reply with `n` | 156 | 179 |
+| `CAPS,PREFIX` reply | 35 | 179 |
 
 The C++ implementation's tests check each of these against the limit.
 

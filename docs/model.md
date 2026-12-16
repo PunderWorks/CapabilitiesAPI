@@ -46,6 +46,7 @@ Discovery returns one board description. The roll call and a ping return part of
 | `name` | text | 1–24 chars | A name for people, e.g. `Board A` |
 | `description` | free text | 0–128 chars | What the board does. Optional |
 | `capabilities` | list of capability | no protocol limit | What the board supports. A client keeps as many as it has room for |
+| `command_prefixes` | list of text | 0–8 entries, each 1–8 printable chars, not `,` or space | The starts of the command lines the board acts on, e.g. `DM:` or `#AP`. See [Command prefixes](#command-prefixes) |
 
 ### Firmware and config changes
 
@@ -66,6 +67,21 @@ A client that stores what a board reported uses these fields to tell when to rea
     starts it at a random value at boot.
 - **Fallback:** a client should still offer a manual re-read, for boards that leave `config_rev`
   empty or build `firmware` without a per-build id.
+
+### Command prefixes
+
+A board lists the command prefixes it acts on, so a controller can route a command line to the
+right board without a table kept by hand. They cover commands typed by hand and commands with a
+value (`DM:PIEPCT50`), which the CMD list can't, since it lists each command exactly.
+
+- **Optional:** a board that takes no command lines lists none.
+- **Matching:** a prefix matches a command line that starts with it, case-sensitively.
+- **Routing (recommended for clients):** send a command line to the board whose prefix is the
+  longest match, among the boards the client knows, on that board's link.
+- **Clashes:** when two boards list the same prefix, the user has to sort it out. A client warns,
+  and doesn't route by that prefix until then.
+- **Changes:** prefixes are part of what discovery reports, so a change to them changes
+  `config_rev`, or comes with a reflash.
 
 ### Board id
 

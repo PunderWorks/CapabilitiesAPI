@@ -83,8 +83,8 @@ class FakeCommands : public CommandHandler {
   }
 };
 
-BoardDescription description(const char* text, uint8_t flags) {
-  return BoardDescription{"BOARDA", "Board A", "ESP32-C3", "2.0.0+g3d811a2", "2026-12-01", text, flags};
+BoardDescription description(const char* text, uint8_t flags, const char* prefixes = nullptr) {
+  return BoardDescription{"BOARDA", "Board A", "ESP32-C3", "2.0.0+g3d811a2", "2026-12-01", text, flags, prefixes};
 }
 
 // Every line of the answer to `request`, without checksums, joined by `|`.
@@ -156,6 +156,28 @@ void test_discovery(void) {
   TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,LIST?,-,unknown", ask(bare, "CAPI,BOARDA,SERVO,LIST?"));
   TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,CMD,ERR,LIST?,-,unknown", ask(bare, "CAPI,BOARDA,CMD,LIST?"));
   TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LASER,ERR,FIRE,-,unknown", ask(bare, "CAPI,BOARDA,LASER,FIRE"));
+}
+
+void test_command_prefixes(void) {
+  // Spaces separate them, and only the first kMaxPrefixes are reported.
+  Board board(description(nullptr, 0, "  DM: : * @ $ #AP 1 2 3 "), nullptr, nullptr, 0);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|"
+      "CAPI,BOARDA,CAPS,PREFIX,DM:|CAPI,BOARDA,CAPS,PREFIX,:|CAPI,BOARDA,CAPS,PREFIX,*|"
+      "CAPI,BOARDA,CAPS,PREFIX,@|CAPI,BOARDA,CAPS,PREFIX,$|CAPI,BOARDA,CAPS,PREFIX,#AP|"
+      "CAPI,BOARDA,CAPS,PREFIX,1|CAPI,BOARDA,CAPS,PREFIX,2|CAPI,BOARDA,CAPS,END",
+      ask(board, "CAPI,BOARDA,CAPS?"));
+  // One that breaks the rules is sent as nothing; the rest still go.
+  Board bad(description(nullptr, 0, "BD: TOOLONGXX"), nullptr, nullptr, 0);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|"
+      "CAPI,BOARDA,CAPS,PREFIX,BD:|-|CAPI,BOARDA,CAPS,END",
+      ask(bad, "CAPI,BOARDA,CAPS?"));
+  // Blank means none.
+  Board blank(description(nullptr, 0, "   "), nullptr, nullptr, 0);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|CAPI,BOARDA,CAPS,END",
+      ask(blank, "CAPI,BOARDA,CAPS?"));
 }
 
 void test_list_servos(void) {
@@ -356,6 +378,7 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_roll_call);
   RUN_TEST(test_discovery);
+  RUN_TEST(test_command_prefixes);
   RUN_TEST(test_list_servos);
   RUN_TEST(test_list_commands);
   RUN_TEST(test_writes);
