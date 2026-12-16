@@ -3,6 +3,9 @@
 This records the constraints and decisions for the Droid Capabilities schema. Add a decision here
 when it is made, with the reason, so it isn't re-decided later.
 
+The plan these decisions come from, with its alternatives and implementation steps, is the
+[Droid Capabilities API plan](https://claude.ai/artifact/M9R6av7mMCVHNtXkUmGW7K).
+
 ## Scope
 
 - The schema that describes what a droid controller or board can do, and the C++ interfaces
@@ -52,10 +55,8 @@ its own repos, and examples here use placeholder ids.
 
 ### One data model, separate encodings
 
-[model.md](model.md) defines what is reported and what can be asked, without bytes. Each link has
-its own encoding:
-- serial text lines now, in [serial.md](serial.md);
-- CAN later, as DSDL types in PunderCAN, which owns every PunderWorks DSDL type and ID.
+[model.md](model.md) defines what is reported and what can be asked, without bytes.
+[serial.md](serial.md) encodes it as text lines, and the same lines travel on CAN (below).
 
 ### Serial encoding: comma-separated text lines
 
@@ -83,11 +84,63 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 - **Four letters:** a two-letter prefix risks clashing with other firmware (DC, for example, could
   read as power). Four letters plus the comma make a clash unlikely.
 - **Generic:** the name isn't tied to droids.
-- **Cost:** two characters per line. To keep requests within 63, the group limit dropped from 32
-  to 30 characters.
+- **Cost:** two characters per line. With the checksum's three, the group limit dropped from 32
+  to 28 characters, to keep requests within 63.
 - **Rejected:**
   - `QC` ("query capabilities"): misnames the commands and is only two letters.
   - A separate prefix for commands.
+
+### CAN: one service that carries the lines
+
+- **Decision:** on CAN, the same `CAPI` lines travel inside one new PunderCAN service,
+  `punderworks.capi.Exchange`, which pages a multi-line reply by index. It is in v1, because CAN
+  boards are already in production. Its ID comes from a new `punderworks.capi` block in PunderCAN.
+- **Why:**
+  - A board runs one handler for serial and CAN.
+  - Paging by index keeps a board stateless between calls.
+  - Discovery starts from PunderCAN's node table, so CAN needs no random delay or rounds.
+- **Rejected:** a DSDL type per record. DroneCAN v0 changes a type's signature whenever a field
+  changes, so every board would have to update in lockstep. Tunneled lines keep `CAPI`'s
+  append-and-ignore versioning on every link.
+- **Boards behind a CAN-to-serial bridge** stay serial, and the bridge wraps their lines. The
+  wrapper is still to be defined.
+- **Boards already in production** are unaffected: a new service changes no existing type. A board
+  without the service shows as "not reporting" until its firmware adds it.
+
+### Checksum on every reply
+
+- **Decision:** a line can end `*HH`, a CRC-8/SMBUS. Replies always carry it, and a client drops a
+  reply without a valid one. Requests may carry it, and a board ignores one that fails. Controllers
+  always send it.
+- **Why:** links include 9600-baud shared UARTs and bridges, where a damaged line could otherwise be
+  read as a valid one. Requests may leave it off so a person can still type them into a serial
+  monitor.
+- **Cost:** three characters, counted in the limits.
+
+### Servo calibration: two ends, no named positions
+
+- **Decision:** each servo has a calibrated `closed_us` and `open_us`, which are also its travel
+  limits, and a default `speed_ms`. A move targets µs or a percentage from closed to open.
+- **Why:** named positions mirrored one droid's firmware, not what a client needs. A sequence
+  stores percentages, so it survives recalibration and works on another droid. Two ends are what a
+  client's servo page tunes.
+- **Rejected:** named positions per servo, and separate travel limits besides the two ends.
+
+### Firmware updates are flags
+
+- `OTA` says the board can be updated over Wi-Fi, in its own way. `CANFW` says it takes firmware
+  over CAN, so a client can flash it over the bus. How either update is done is not part of v1.
+
+### Limits
+
+- The field limits in [model.md](model.md) are set so the longest line of each kind fits, with its
+  checksum ([serial.md](serial.md#worst-case-lengths)).
+- There is no protocol limit on capabilities per board. A client keeps as many as it has room for.
+
+### Rust lives in this repo
+
+- A Rust implementation will live here, beside the C++ one, so both follow one spec and one set of
+  vectors. It comes after the C++ library. DroidPowerSense adopts it later.
 
 ### How the definition is written
 
@@ -95,7 +148,9 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
   vectors ([`vectors/serial.jsonl`](../vectors/serial.jsonl)).
 - **No generated code:** for line-oriented text, a hand-written parser per language, checked
   against the same vectors, is simpler than generating one.
-- **CAN:** gets generated code from DSDL through PunderCAN.
+- **CAN:** the Exchange service's DSDL lives in PunderCAN, which generates its code.
+- **Vector checks:** `scripts/check_vectors.py` checks every vector's form, length and checksum in
+  CI.
 
 ### Versioning
 
@@ -108,10 +163,4 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 
 ## Open questions
 
-- **CAN:** for a board behind a CAN-to-serial bridge, should it use a CAN encoding, or pass the
-  serial lines through as text?
-- **Rust:** where does the implementation live, a crate in this repo or a separate repo that
-  follows the definition here?
-- **Checksum:** should a reply line carry one, for noisy links such as 9600 baud on a shared UART?
-  Not in v1.
-- **OTA:** how is an update done? v1 only reports that a board supports it.
+None. The wrapper a CAN-to-serial bridge uses is to be defined when such a bridge is built.

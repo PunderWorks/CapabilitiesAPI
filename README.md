@@ -9,17 +9,17 @@ and a C++ library for ESP32 and Arduino boards; it has no hardware of its own.
 
 ## Status
 
-**Spec drafted, implementation next.**
+**Spec agreed, implementation next.**
 
 | Document | Contents |
 |---|---|
 | [docs/model.md](docs/model.md) | The data model: what a board reports, and the SERVO and CMD capabilities |
-| [docs/serial.md](docs/serial.md) | The serial encoding: `CAPI,...` text lines |
+| [docs/serial.md](docs/serial.md) | The line encoding: `CAPI,...` text lines with a checksum, on serial and on CAN |
 | [vectors/serial.jsonl](vectors/serial.jsonl) | Shared test vectors that every implementation must pass |
-| [docs/boards.md](docs/boards.md) | What every board must do, and an example setup |
-| [docs/design.md](docs/design.md) | Decisions and open questions |
+| [docs/boards.md](docs/boards.md) | What every board and bridge must do |
+| [docs/design.md](docs/design.md) | Decisions, with their reasons |
 
-The C++ implementation follows in its own PR. Then v0.1.0 gets tagged.
+Next: the PunderCAN service for CAN, then the C++ implementation in its own PRs. Then v0.1.0 gets tagged. A Rust implementation follows in this repo.
 
 ## Supported targets
 
@@ -80,7 +80,7 @@ pio ci examples/print_version --lib . --board uno
 | [`examples/`](examples) | Sketches; CI compiles them for every supported board |
 | [`docs/`](docs) | The spec, design notes and decisions |
 | [`vectors/`](vectors) | Test vectors for the encodings |
-| [`scripts/`](scripts) | Test and coverage scripts |
+| [`scripts/`](scripts) | Test, coverage and test-vector scripts |
 
 ## License
 
