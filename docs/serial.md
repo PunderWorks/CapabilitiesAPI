@@ -348,12 +348,16 @@ and CAN. PunderCAN owns every PunderWorks DSDL type and ID: the service gets an 
 
 ```
 # punderworks.capi.Exchange
+uint8 index          # which line of the reply to return; 0 runs the request
 uint8[<=63] line     # a request line, checksum included
-uint8 index          # which line of the reply to return
 ---
-uint8[<=179] line    # one reply line, checksum included, or empty
 bool more            # true if the reply has a line after this one
+void7
+uint8[<=179] line    # one reply line, checksum included, or empty
 ```
+
+Each array comes last, so DroneCAN v0's tail-array optimisation drops its length prefix. A full
+request is then 64 bytes, and a full reply 180 bytes (26 frames).
 
 - **Addressing:** a request goes to one node by node ID. The line still carries the board's CAPI
   id, and a board applies the same rules to it as on serial.
@@ -377,7 +381,12 @@ bool more            # true if the reply has a line after this one
 - **No reply:** where serial would send nothing (a request the board ignores, or an index past the
   end), the board answers with an empty `line` and `more` false. The client treats an empty
   `line` as silence.
-- **Timeouts:** a service call that gets no response counts as 500 ms of silence on serial.
+- **Timeouts:** a service call that gets no response counts as 500 ms of silence on serial. A
+  client calls once (no retries), so a late answer to a write never runs it twice.
+- **Frame budget:** a board must have room in its CAN transmit queue for its longest reply line.
+  A 179-character line is 26 frames. A board with a small queue keeps its own lines shorter, for
+  example with short labels and groups. The limit on the wire stays 179, so any line that fits on
+  serial fits on CAN.
 - **Bridged boards:** a board behind a CAN-to-serial bridge stays serial. It speaks the serial
   lines, and the bridge carries them in its own wrapper, still to be defined.
 
