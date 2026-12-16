@@ -47,11 +47,13 @@ Discovery returns one board description.
 
 ### Board id
 
-- **Who sets it:** the board's firmware ships with a default id, and the board's owner should be
-  able to change it, so two boards of the same kind can share a droid.
-- **Uniqueness:** an id must be unique among the boards one client can reach. Keeping it that way
-  is the owner's job.
-- **How a client finds it:** discovery returns it, so the client doesn't need to know it in
+- **Who sets it:** the firmware that implements this API defines the board's id. A board may let
+  its owner change it.
+- **Uniqueness:**
+  - An id must be unique among the boards one client can reach. Keeping it that way is the job of
+    the firmware authors and the owner.
+  - A client that sees the same id twice logs an error and leaves that id alone until it's fixed.
+- **How a client finds it:** the roll call returns it, so the client doesn't need to know it in
   advance.
 
 Each **capability** entry:

@@ -31,26 +31,26 @@ QC,<board>,<CAP>,<VERB or KIND>[,<fields>...]
 | Field | Meaning |
 |---|---|
 | `QC` | The prefix: "query capabilities". It doesn't collide with the common droid command prefixes `:` `*` `@` `$` `#` `~`. A board whose own commands already start with `QC` can't use this protocol on that port |
-| `board` | The board's id ([model.md](model.md#board-id)). In a request, `*` means every board, and is allowed only for discovery |
-| `CAP` | The capability, e.g. `SERVO`, or `CAPS` for discovery |
+| `board` | The board's id ([model.md](model.md#board-id)). In a request, `*` means every board, and is allowed only for the roll call (`WHO?`) |
+| `CAP` | The capability, e.g. `SERVO`, or `CAPS` for the roll call and discovery |
 | `VERB` / `KIND` | In a request, what to do. In a reply, what kind of record the line is |
 
-There is one exception: discovery is `QC,<board>,CAPS?`, with three fields.
+There are two exceptions, both requests with three fields: the roll call `QC,<board or *>,WHO?` and
+discovery `QC,<board>,CAPS?`.
 
 **Boards:**
 - A board ignores a request addressed to another board id.
 - A board ignores a request longer than 63 characters. It can't be sure what the request said, so
   it doesn't answer.
-- A board ignores a request to `*` other than discovery.
-- A board answers every request addressed to it, or to `*` for discovery, with the reply lines
-  below.
+- A board ignores a request to `*` other than the roll call.
+- A board answers every request addressed to it, and the roll call, with the reply lines below.
 - A board answers a capability or verb it doesn't support with `ERR` and the reason `unknown`.
 
 **Clients:**
 - A client keeps at most one request outstanding per board. A request is finished when its last
   line arrives: `END`, `OK` or `ERR`.
 - A request has no id, so a reply echoes the verb and the index it answers.
-- A client finds boards and their ids with discovery, rather than knowing them in advance.
+- A client finds boards and their ids with the roll call, rather than knowing them in advance.
 - A client gives up after 500 ms with no line from that board, and marks the board "not
   reporting".
 - A board that never answers, such as one on a one-way wire, is "not reporting". The client keeps
@@ -61,8 +61,11 @@ There is one exception: discovery is `QC,<board>,CAPS?`, with three fields.
   one before within 500 ms.
 
 **Collisions:**
-- Send `QC,*,CAPS?` only on a link where at most one board can reply.
-- Where two boards' replies reach the client on the same path, ask each board by id.
+- Only the roll call goes to every board, and its reply is a single line.
+- A bridge that forwards whole lines can interleave several boards' replies without damaging
+  them.
+- Every reply with more than one line answers a request to one board, and the client has only
+  one request outstanding per board, so those lines never interleave with another board's.
 
 **Extending a line:** a compatible change appends fields at the end (see
 [model.md](model.md#versions)). A reader ignores fields after the ones it knows, unknown reply
@@ -95,11 +98,55 @@ QC,<board>,<CAP>,DESC,[<n>,]<text>
 - A DESC line can't take new fields.
 - There's no escaping. The text can't contain a line break, and is at most 128 characters.
 
+## Roll call
+
+Finds every board on a link without the client knowing any of them in advance.
+
+**Request**, sent by the client on each of its ports:
+```
+QC,*,WHO?
+```
+
+`QC,<board>,WHO?` asks one board, to check that it's still there. It gets the same reply.
+
+**Reply**, one line from every board that hears it:
+```
+QC,<board>,CAPS,HERE,<protocol>,<name>
+```
+
+**Boards:**
+- A board waits a random 0–250 ms before it replies, chosen afresh for each roll call. Boards that
+  share a medium, or a bridge with a small buffer, then rarely reply at the same moment.
+- A board sends exactly one `HERE` line for each `WHO?`.
+
+**Clients:**
+- A client runs at least two rounds on each port. In each round it sends `WHO?` and listens for
+  750 ms: the 250 ms window plus the 500 ms reply timeout.
+- It combines the rounds, so a reply lost in one round turns up in another. Two rounds take
+  1.5 s per port.
+- It records which port each board answered on, and sends that board's later requests there.
+
+**Duplicate ids:**
+- What counts as a duplicate:
+  - two `HERE` lines with the same id in one round;
+  - the same id answering on two ports.
+- The client logs an error and doesn't send that id any request until the user fixes it.
+- It does nothing else about it.
+
+**Example:**
+```
+> QC,*,WHO?
+< QC,DOMEC,CAPS,HERE,1,Dome Controller
+< QC,BODY,CAPS,HERE,1,Body Controller
+```
+
 ## Discovery
+
+Asks one board, found by the roll call, for its full description.
 
 **Request:**
 ```
-QC,<board or *>,CAPS?
+QC,<board>,CAPS?
 ```
 
 **Reply, in this order:**
@@ -112,7 +159,7 @@ QC,<board>,CAPS,END
 
 **Example:**
 ```
-> QC,*,CAPS?
+> QC,BODY,CAPS?
 < QC,BODY,CAPS,HDR,1,ESP32-C3,2.0.0,0,Body Controller
 < QC,BODY,CAPS,DESC,Body panels, arms and the utility arms, on a Maestro.
 < QC,BODY,CAPS,CAP,SERVO,1,19
@@ -192,6 +239,7 @@ With every field at its limit and the longest board id (6 characters):
 |---|---|---|
 | `SERVO,SET,<n>,GROUP` request | 62 | 63 |
 | `SERVO,SET,<n>,POS` request | 48 | 63 |
+| `CAPS,HERE` reply | 48 | 179 |
 | `CAPS,HDR` reply | 79 | 179 |
 | `SERVO,REC` reply, with all 26 flag letters | 147 | 179 |
 | `CMD,REC` reply | 91 | 179 |

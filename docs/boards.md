@@ -6,8 +6,8 @@ pieces fit, and is not part of the spec.
 
 ## Every board
 
-- **Id:** it ships with a default board id, which the owner can change
-  ([model.md](model.md#board-id)).
+- **Id:** its firmware defines its board id ([model.md](model.md#board-id)).
+- **Roll call:** it answers `QC,*,WHO?` with one `HERE` line, after a random 0–250 ms delay.
 - **Line buffer:** it reads request lines of up to 63 characters plus a terminator, so its line
   buffer is at least 64 bytes.
 - **What it ignores:** lines that don't start with `QC,`, and `QC` lines addressed to another
@@ -20,12 +20,12 @@ pieces fit, and is not part of the spec.
 - **Routing:** a serial bridge, a mesh such as WCB, or a CAN-to-serial bridge must carry `QC`
   lines both ways: requests from the client to the board, and replies from the board back to the
   client's port or node.
-- **Shared return path:** where several boards' replies share one, the client asks each board by
-  id instead of sending `QC,*,CAPS?`.
+- **Whole lines:** a bridge must forward whole lines, so replies from different boards can
+  interleave without damaging one another.
 
 ## Example: Jessica's R2 (not normative)
 
-Amidala is the client. The ids are those boards' defaults.
+Amidala is the client. It finds these boards with the roll call.
 
 | Id | Board | MCU | Link to Amidala |
 |---|---|---|---|

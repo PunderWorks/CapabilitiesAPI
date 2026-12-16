@@ -43,8 +43,10 @@ Matches PunderCAN, the other shared PunderWorks library, so any board firmware c
 ### A generic API
 
 Any board can report its capabilities, and any controller can be the client. Nothing in the spec
-assumes a particular droid, board set or wiring. Board ids are set by each board's firmware and
-can be changed by its owner. Clients find them by discovery. Real setups are kept apart as
+assumes a particular droid, board set or wiring. Board ids are defined by each board's firmware. A
+client finds the boards on a link with a roll call (`QC,*,WHO?`), which gets one line back from each
+board after a random delay. The client then asks each board for its capabilities in turn. No
+board has to be set up in the client first. Real setups are kept apart as
 examples ([boards.md](boards.md)).
 
 ### One data model, separate encodings
