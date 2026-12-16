@@ -168,6 +168,7 @@ fn render_reply(reply: &Reply) -> String {
             items.raw("reason", reason);
         }
         ReplyBody::End => {}
+        ReplyBody::Prefix(prefix) => items.raw("prefix", prefix),
     }
     items.render()
 }

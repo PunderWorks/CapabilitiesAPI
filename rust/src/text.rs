@@ -3,7 +3,7 @@
 
 use crate::protocol::{
     MAX_BOARD_ID_LENGTH, MAX_CAPABILITY_NAME_LENGTH, MAX_CHANNEL_LENGTH, MAX_GROUP_LENGTH, MAX_LABEL_LENGTH,
-    MAX_NONCE_LENGTH,
+    MAX_NONCE_LENGTH, MAX_PREFIX_LENGTH,
 };
 
 /// Splits a line body on commas. `"a,,b,"` has four fields: `"a"`, `""`,
@@ -172,6 +172,12 @@ pub fn is_valid_date(text: &str) -> bool {
     (1..=12).contains(&two(5)) && (1..=31).contains(&two(8))
 }
 
+/// A command prefix: 1-8 printable characters, no comma or space.
+#[must_use]
+pub fn is_valid_prefix(text: &str) -> bool {
+    is_valid_text(text, 1, MAX_PREFIX_LENGTH) && !text.contains(' ')
+}
+
 /// Servo flags: letters A-Z, each at most once.
 #[must_use]
 pub fn is_valid_flags(text: &str) -> bool {
@@ -286,5 +292,10 @@ mod tests {
         assert!(is_valid_flags("MP"));
         assert!(!is_valid_flags("PP"));
         assert!(!is_valid_flags("p"));
+        assert!(is_valid_prefix("#AP"));
+        assert!(is_valid_prefix("ABCDEFGH"));
+        for bad in ["", "ABCDEFGHI", "BD :", "BD,"] {
+            assert!(!is_valid_prefix(bad), "{bad}");
+        }
     }
 }

@@ -130,6 +130,18 @@ void test_worst_case_lengths(void) {
   description.index = 254;
   description.text = repeat('D', kMaxDescriptionLength);
   TEST_ASSERT_EQUAL(156, formatReply(description, line, sizeof(line)));
+
+  Reply prefix = baseReply(Capability::kCaps, ReplyKind::kPrefix);
+  prefix.text = repeat('P', kMaxPrefixLength);
+  TEST_ASSERT_EQUAL(35, formatReply(prefix, line, sizeof(line)));
+  // Too long, with a space, or not on CAPS: not written.
+  prefix.text = repeat('P', kMaxPrefixLength + 1);
+  TEST_ASSERT_EQUAL(0, formatReply(prefix, line, sizeof(line)));
+  prefix.text = S("BD :");
+  TEST_ASSERT_EQUAL(0, formatReply(prefix, line, sizeof(line)));
+  Reply servoPrefix = baseReply(Capability::kServo, ReplyKind::kPrefix);
+  servoPrefix.text = S("BD:");
+  TEST_ASSERT_EQUAL(0, formatReply(servoPrefix, line, sizeof(line)));
 }
 
 void test_request_edges(void) {

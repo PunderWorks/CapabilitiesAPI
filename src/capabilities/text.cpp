@@ -168,6 +168,10 @@ bool isValidDate(Span text) {
   return month >= 1 && month <= 12 && day >= 1 && day <= 31;
 }
 
+bool isValidPrefix(Span text) {
+  return isValidText(text, 1, kMaxPrefixLength) && !text.contains(' ');
+}
+
 bool isValidFlags(Span text) {
   uint32_t seen = 0;
   for (uint8_t i = 0; i < text.size; ++i) {

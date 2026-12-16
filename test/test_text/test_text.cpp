@@ -132,6 +132,13 @@ void test_validators(void) {
   TEST_ASSERT_TRUE(isValidFlags(S("MPZ")));
   TEST_ASSERT_FALSE(isValidFlags(S("MM")));
   TEST_ASSERT_FALSE(isValidFlags(S("m")));
+  TEST_ASSERT_TRUE(isValidPrefix(S("#AP")));
+  TEST_ASSERT_TRUE(isValidPrefix(S("*")));
+  TEST_ASSERT_TRUE(isValidPrefix(S("ABCDEFGH")));
+  TEST_ASSERT_FALSE(isValidPrefix(S("ABCDEFGHI")));
+  TEST_ASSERT_FALSE(isValidPrefix(S("")));
+  TEST_ASSERT_FALSE(isValidPrefix(S("BD :")));
+  TEST_ASSERT_FALSE(isValidPrefix(S("BD,")));
 }
 
 void test_names(void) {

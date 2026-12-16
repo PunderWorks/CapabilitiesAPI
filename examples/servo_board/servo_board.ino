@@ -124,6 +124,7 @@ static const BoardDescription kDescription = {
     "",                  // firmware date: a build script would set it
     "An example board.", // description
     0,                   // flag capabilities
+    ":",                 // command prefixes: its commands start with ":"
 };
 static StreamBoard* serialLink = nullptr;
 

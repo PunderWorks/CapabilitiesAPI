@@ -35,6 +35,9 @@ constexpr uint8_t kMaxChannelLength = 6;
 constexpr uint8_t kMaxGroupLength = 28;
 constexpr uint8_t kMaxLabelLength = 24;
 constexpr uint8_t kMaxCommandLength = 63;
+constexpr uint8_t kMaxPrefixLength = 8;
+// The most command prefixes a board declares.
+constexpr uint8_t kMaxPrefixes = 8;
 constexpr uint8_t kMaxIndex = 254;
 // The index of a request that names every item (`*`).
 constexpr uint8_t kAllItems = 255;
@@ -48,7 +51,17 @@ constexpr uint8_t kCmdCapability = 1 << 1;
 
 enum class Verb : uint8_t { kWho, kCapsQuery, kList, kSet, kSave, kReset, kMove, kHome, kRelax };
 
-enum class ReplyKind : uint8_t { kHere, kHeader, kDescription, kCapability, kRecord, kOk, kError, kEnd };
+enum class ReplyKind : uint8_t {
+  kHere,
+  kHeader,
+  kDescription,
+  kCapability,
+  kRecord,
+  kOk,
+  kError,
+  kEnd,
+  kPrefix,
+};
 
 enum class ServoField : uint8_t { kClosed, kOpen, kSpeed, kAccel, kLabel, kGroup };
 

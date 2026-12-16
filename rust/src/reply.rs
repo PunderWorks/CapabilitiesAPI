@@ -7,7 +7,8 @@ use crate::protocol::{
 };
 use crate::text::{
     FieldReader, is_printable, is_valid_board_id, is_valid_capability_name, is_valid_channel, is_valid_date,
-    is_valid_flags, is_valid_group, is_valid_label, is_valid_nonce, is_valid_text, parse_decimal, parse_hex,
+    is_valid_flags, is_valid_group, is_valid_label, is_valid_nonce, is_valid_prefix, is_valid_text,
+    parse_decimal, parse_hex,
 };
 use crate::writer::LineWriter;
 
@@ -126,6 +127,8 @@ pub enum ReplyBody<'a> {
     },
     /// `END`: the last line of a list or discovery.
     End,
+    /// `PREFIX`: one command prefix the board acts on, in discovery.
+    Prefix(&'a str),
 }
 
 impl ReplyBody<'_> {
@@ -141,6 +144,7 @@ impl ReplyBody<'_> {
             ReplyBody::Ok { .. } => ReplyKind::Ok,
             ReplyBody::Error { .. } => ReplyKind::Error,
             ReplyBody::End => ReplyKind::End,
+            ReplyBody::Prefix(_) => ReplyKind::Prefix,
         }
     }
 
@@ -326,7 +330,11 @@ fn read_body<'a>(
         ReplyKind::Here if caps => read_here(fields),
         ReplyKind::Header if caps => read_header(fields),
         ReplyKind::Capability if caps => read_capability(fields),
-        ReplyKind::Here | ReplyKind::Header | ReplyKind::Capability => None,
+        ReplyKind::Prefix if caps => fields
+            .next()
+            .filter(|prefix| is_valid_prefix(prefix))
+            .map(ReplyBody::Prefix),
+        ReplyKind::Here | ReplyKind::Header | ReplyKind::Capability | ReplyKind::Prefix => None,
         ReplyKind::Description => read_description(fields, caps),
         ReplyKind::Record => match capability {
             Capability::Servo => read_servo(fields),
@@ -511,6 +519,10 @@ fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &Repl
             line.field(reason);
         }
         ReplyBody::End => {}
+        ReplyBody::Prefix(prefix) => {
+            needs(line, caps && is_valid_prefix(prefix));
+            line.field(prefix);
+        }
     }
 }
 
@@ -715,6 +727,8 @@ mod tests {
                 },
             ),
             reply("", ReplyBody::End),
+            reply("SERVO", ReplyBody::Prefix("BD:")),
+            reply("CAPS", ReplyBody::Prefix("BD :")),
             Reply {
                 board: "boarda",
                 ..reply("CAPS", ReplyBody::End)

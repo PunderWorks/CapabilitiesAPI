@@ -30,7 +30,7 @@ pub use request::{
 };
 pub use text::{
     FieldReader, NumberError, is_printable, is_valid_board_id, is_valid_capability_name, is_valid_channel,
-    is_valid_date, is_valid_flags, is_valid_group, is_valid_label, is_valid_nonce, is_valid_text,
-    parse_decimal, parse_hex,
+    is_valid_date, is_valid_flags, is_valid_group, is_valid_label, is_valid_nonce, is_valid_prefix,
+    is_valid_text, parse_decimal, parse_hex,
 };
 pub use writer::LineWriter;

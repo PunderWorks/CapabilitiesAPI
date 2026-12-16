@@ -151,6 +151,8 @@ bool readBody(FieldReader& fields, Reply& reply) {
       return true;
     case ReplyKind::kEnd:
       return true;
+    case ReplyKind::kPrefix:
+      return caps && fields.next(reply.text) && isValidPrefix(reply.text);
   }
   return false;
 }
@@ -259,6 +261,10 @@ void writeBody(LineWriter& line, const Reply& reply) {
       }
       return;
     case ReplyKind::kEnd:
+      return;
+    case ReplyKind::kPrefix:
+      if (!caps || !isValidPrefix(reply.text)) line.fail();
+      line.field(reply.text);
       return;
   }
   line.fail();

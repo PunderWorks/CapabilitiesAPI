@@ -87,6 +87,10 @@ struct BoardDescription {
   const char* firmwareDate;  // "YYYY-MM-DD", or "" if unknown
   const char* description;   // 0-128 characters, or "" for none
   uint8_t flags;             // kOtaFlag | kCanFirmwareFlag | kWifiApFlag
+  // The command prefixes the board acts on, separated by spaces, e.g.
+  // "DM: : #AP", or nullptr or "" for none. Discovery reports the first
+  // kMaxPrefixes, each 1-8 printable characters with no comma.
+  const char* commandPrefixes;
 };
 
 // One line of an answer.
@@ -134,6 +138,8 @@ class Board {
   Answer error(const Request& request, ErrorReason reason, char* out, size_t outSize) const;
   Answer rollCall(const Request& request, uint8_t lineIndex, char* out, size_t outSize);
   Answer discovery(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
+  // The `index`th of the description's command prefixes, or an empty span.
+  Span commandPrefix(uint8_t index) const;
   Answer listServos(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer listCommands(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer servoWrite(const Request& request, char* out, size_t outSize);

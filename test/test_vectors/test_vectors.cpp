@@ -174,6 +174,9 @@ void renderReply(const Reply& r, Items& items) {
       break;
     case ReplyKind::kEnd:
       break;
+    case ReplyKind::kPrefix:
+      items.text("prefix", r.text);
+      break;
   }
 }
 

@@ -71,7 +71,7 @@ struct Reply {
 
   bool hasIndex;  // DESC of an item; OK and ERR for a request that named one
   uint8_t index;
-  Span text;  // DESC
+  Span text;  // DESC; PREFIX: the prefix
 
   ServoRecord servo;      // REC of SERVO
   CommandRecord command;  // REC of CMD
