@@ -1,0 +1,216 @@
+# Serial encoding (protocol 1)
+
+How the [data model](model.md) travels as text lines on a serial link, a WCB serial bridge or a
+WCB mesh unicast. The test vectors in [`vectors/serial.jsonl`](../vectors/serial.jsonl) are part
+of this spec: every implementation must pass them.
+
+## Lines
+
+- **Characters:** printable ASCII only (0x20–0x7E).
+- **Request terminator:** a line a client sends ends with `\r` or `\n`. Boards accept either, and
+  ignore an empty line, so `\r\n` works too.
+- **Reply terminator:** a line a board sends ends with `\n`, or `\r\n`. Clients accept both.
+- **Lengths:** not counting the terminator, a request is at most **63** characters and a reply at
+  most **179**.
+  - 63 fits the 64-byte line buffers common in droid firmware, such as Marcduino-style readers.
+  - 179 fits one WCB (ESP-NOW) mesh payload, so a reply can cross a mesh unchanged.
+  - Every field limit in the model is set so the longest possible line fits.
+- **Fields:** separated by `,`. A field may be empty. No field contains a `,`, except the text
+  field of a DESC line (below).
+- **Integers:** decimal without a sign or leading zeros (`0` itself is fine), except
+  `legacy_mask`, which is uppercase hex without `0x`.
+- **Unknown lines:** any line that doesn't start with `QC,` is not part of this protocol, and both
+  sides ignore it. Boards print status text on the same port, and other commands share the link.
+
+## Envelope
+
+```
+QC,<board>,<CAP>,<VERB or KIND>[,<fields>...]
+```
+
+| Field | Meaning |
+|---|---|
+| `QC` | The prefix: "query capabilities". It doesn't collide with the common droid command prefixes `:` `*` `@` `$` `#` `~`. A board whose own commands already start with `QC` can't use this protocol on that port |
+| `board` | The board's id ([model.md](model.md#board-id)). In a request, `*` means every board, and is allowed only for discovery |
+| `CAP` | The capability, e.g. `SERVO`, or `CAPS` for discovery |
+| `VERB` / `KIND` | In a request, what to do. In a reply, what kind of record the line is |
+
+There is one exception: discovery is `QC,<board>,CAPS?`, with three fields.
+
+**Boards:**
+- A board ignores a request addressed to another board id.
+- A board ignores a request longer than 63 characters. It can't be sure what the request said, so
+  it doesn't answer.
+- A board ignores a request to `*` other than discovery.
+- A board answers every request addressed to it, or to `*` for discovery, with the reply lines
+  below.
+- A board answers a capability or verb it doesn't support with `ERR` and the reason `unknown`.
+
+**Clients:**
+- A client keeps at most one request outstanding per board. A request is finished when its last
+  line arrives: `END`, `OK` or `ERR`.
+- A request has no id, so a reply echoes the verb and the index it answers.
+- A client finds boards and their ids with discovery, rather than knowing them in advance.
+- A client gives up after 500 ms with no line from that board, and marks the board "not
+  reporting".
+- A board that never answers, such as one on a one-way wire, is "not reporting". The client keeps
+  working without it.
+
+**Replies:**
+- After a board sends the first line of a reply, it keeps the rest coming. Each line follows the
+  one before within 500 ms.
+
+**Collisions:**
+- Send `QC,*,CAPS?` only on a link where at most one board can reply.
+- Where two boards' replies reach the client on the same path, ask each board by id.
+
+**Extending a line:** a compatible change appends fields at the end (see
+[model.md](model.md#versions)). A reader ignores fields after the ones it knows, unknown reply
+kinds and unknown capabilities. DESC lines can't be extended: their text runs to the end of the
+line.
+
+## Reply kinds shared by every capability
+
+```
+QC,<board>,<CAP>,OK,<verb>,<n or ->
+QC,<board>,<CAP>,ERR,<verb>,<n or ->,<reason>
+QC,<board>,<CAP>,END
+```
+
+- `n` is the index the request named.
+- `-` is for a request without one, or with `*`.
+- `reason` is one of the error reasons in [model.md](model.md#servo).
+- `END` closes a reply of several lines.
+- An `ERR` for a malformed request echoes the verb as received, or an empty field if there was
+  none.
+
+## DESC lines
+
+```
+QC,<board>,<CAP>,DESC,[<n>,]<text>
+```
+
+- A DESC line carries free text, which may contain commas.
+- The text is everything after the field before it, up to the end of the line.
+- A DESC line can't take new fields.
+- There's no escaping. The text can't contain a line break, and is at most 128 characters.
+
+## Discovery
+
+**Request:**
+```
+QC,<board or *>,CAPS?
+```
+
+**Reply, in this order:**
+```
+QC,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<dirty 0|1>,<name>
+QC,<board>,CAPS,DESC,<description>                      (optional)
+QC,<board>,CAPS,CAP,<name>,<version>[,<count>]          (one per capability)
+QC,<board>,CAPS,END
+```
+
+**Example:**
+```
+> QC,*,CAPS?
+< QC,BODY,CAPS,HDR,1,ESP32-C3,2.0.0,0,Body Controller
+< QC,BODY,CAPS,DESC,Body panels, arms and the utility arms, on a Maestro.
+< QC,BODY,CAPS,CAP,SERVO,1,19
+< QC,BODY,CAPS,CAP,CMD,1,24
+< QC,BODY,CAPS,CAP,OTA,1
+< QC,BODY,CAPS,END
+```
+
+## SERVO (version 1)
+
+### Requests
+
+| Request | Reply |
+|---|---|
+| `QC,<b>,SERVO,LIST?` | Every servo, each one's REC line followed by its POS lines, then `END` |
+| `QC,<b>,SERVO,LIST?,<n>` | Servo `n`'s REC and POS lines, then `END`. Use this to re-read one servo, since a full list of 19 servos takes about 2 s at 9600 baud |
+| `QC,<b>,SERVO,SET,<n>,MIN,<us>` | `OK` or `ERR` |
+| `QC,<b>,SERVO,SET,<n>,MAX,<us>` | |
+| `QC,<b>,SERVO,SET,<n>,ACCEL,<accel or empty>` | Empty means the board's default |
+| `QC,<b>,SERVO,SET,<n>,POS,<name>,<us>[,<ms>]` | Without `ms`, an existing position keeps its speed, and a new one gets the board's default |
+| `QC,<b>,SERVO,SET,<n>,DELPOS,<name>` | |
+| `QC,<b>,SERVO,SET,<n>,LABEL,<label>` | Optional (`readonly`) |
+| `QC,<b>,SERVO,SET,<n>,GROUP,<group>` | Optional (`readonly`) |
+| `QC,<b>,SERVO,SAVE` | `OK,SAVE,-`, or `ERR,SAVE,-,storage` |
+| `QC,<b>,SERVO,RESET,<n or *>` | |
+| `QC,<b>,SERVO,MOVE,<n>,<target>[,<ms>]` | The target is a position name, a whole number of µs, or `NN%` (0–100) |
+| `QC,<b>,SERVO,HOME` | `OK,HOME,-` |
+| `QC,<b>,SERVO,RELAX,<n or *>` | |
+
+For `SET`, the reply's verb is `SET` and its index is `n`.
+
+**Telling a MOVE target apart:**
+- It ends in `%`: a percentage.
+- It is all digits: µs.
+- Anything else: a position name. A position can't be named with digits only.
+
+### Records
+
+```
+QC,<b>,SERVO,REC,<n>,<channel>,<group>,<legacy_mask>,<flags>,<min_us>,<max_us>,<accel>,<state>,<label>
+QC,<b>,SERVO,POS,<n>,<name>,<us>,<ms>
+```
+
+- `flags` is its letters run together (`MP`), or empty.
+- `accel` is empty when absent.
+- Positions go on their own lines because six of them would push a REC line past 179 characters.
+
+**Example:**
+```
+> QC,DOMEC,SERVO,LIST?,0
+< QC,DOMEC,SERVO,REC,0,D2,Dome/Pie,0,P,1100,2000,,held,Pie Panel 1
+< QC,DOMEC,SERVO,POS,0,Closed,1100,500
+< QC,DOMEC,SERVO,POS,0,Open,2000,500
+< QC,DOMEC,SERVO,POS,0,TinyOpen,1800,500
+< QC,DOMEC,SERVO,END
+> QC,DOMEC,SERVO,SET,0,LABEL,Pie 1
+< QC,DOMEC,SERVO,ERR,SET,0,readonly
+```
+
+## CMD (version 1)
+
+| Request | Reply |
+|---|---|
+| `QC,<b>,CMD,LIST?` | For each command, a REC line and, if it has a description, a DESC line. Then `END` |
+| `QC,<b>,CMD,LIST?,<n>` | The same for command `n` |
+
+```
+QC,<b>,CMD,REC,<n>,<duration_ms or empty>,<command>
+QC,<b>,CMD,DESC,<n>,<description>
+```
+
+## Worst-case lengths
+
+With every field at its limit and the longest board id (6 characters):
+
+| Line | Length | Limit |
+|---|---|---|
+| `SERVO,SET,<n>,GROUP` request | 62 | 63 |
+| `SERVO,SET,<n>,POS` request | 48 | 63 |
+| `CAPS,HDR` reply | 79 | 179 |
+| `SERVO,REC` reply, with all 26 flag letters | 147 | 179 |
+| `CMD,REC` reply | 91 | 179 |
+| `DESC` reply with `n` | 151 | 179 |
+
+The C++ implementation's tests check each of these against the limit.
+
+## Test vectors
+
+[`vectors/serial.jsonl`](../vectors/serial.jsonl) has one test case per line, as JSON:
+
+| Key | Meaning |
+|---|---|
+| `dir` | `request` (client to board) or `reply` (board to client) |
+| `line` | The line, without its terminator |
+| `expect` | What it parses to, in the model's field names. `null` marks an optional field left empty. A MOVE `target` is `{"name": ...}`, `{"us": ...}` or `{"percent": ...}`. An `n` of `*` is the string `"*"` |
+| `error` | The request is addressed to the board but can't be carried out. The board answers with `ERR`, and the expected `verb`, `n` (`null` for `-`) and `reason` are given |
+| `ignore` | The receiver must ignore the line and send nothing |
+
+- **Requests** are read by a board whose id is `BODY`, and which supports `SERVO` and `CMD`.
+- **Replies** are read by a client.
+- **Implementations:** any of them, in any language, runs every case.
