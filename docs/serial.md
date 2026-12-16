@@ -47,8 +47,11 @@ capability.
 - A board answers every request addressed to it, and the roll call, with the reply lines below.
 - A board answers a capability or verb it doesn't support with `ERR` and the reason `unknown`.
 - A board sends a reply back on the path its request arrived on.
-- A board may choose not to read `QC` lines on one of its paths, for example its serial port while
-  its mesh link is up. That's not required.
+- A board must ignore `QC` lines that arrive on a path it can't reply on, such as a receiver that
+  hands the board a line's text with no way to answer the sender. Otherwise the client waits out a
+  timeout on a path that can never answer.
+- A board may also choose not to read `QC` lines on a path it could reply on, for example its
+  serial port while its mesh link is up.
 
 **Clients:**
 - A client keeps at most one request outstanding per board. A request is finished when its last

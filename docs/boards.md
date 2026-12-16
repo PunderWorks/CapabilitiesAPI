@@ -12,10 +12,23 @@ boards, ids and wiring are documented in that droid's own repos, not here.
 - **Reply path:** it replies on the path a request arrived on.
 - **Line buffer:** it reads request lines of up to 63 characters plus a terminator, so its line
   buffer is at least 64 bytes.
-- **What it ignores:** lines that don't start with `QC,`, and `QC` lines addressed to another
-  board id.
+- **What it ignores:**
+  - lines that don't start with `QC,`;
+  - `QC` lines addressed to another board id;
+  - `QC` lines on any path it can't reply on.
 - **Silent boards:** a board that can't reply at all, such as one on a one-way wire, still works.
   The client shows it as "not reporting".
+
+## Boards that pass input through
+
+- Some boards copy the commands they receive onto another link, to reach boards further along.
+  Such a board passes `QC` lines along like any other line.
+- **What that means:**
+  - A `QC,*,WHO?` typed into that board also reaches every board behind it.
+  - Each of those boards answers on its own path, which isn't necessarily the one the line was
+    typed into.
+  - Board ids and nonces keep this harmless.
+- **When testing by hand:** look for the replies on the link the boards answer on.
 
 ## Bridges between a board and the client
 
