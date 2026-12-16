@@ -7,7 +7,9 @@ pieces fit, and is not part of the spec.
 ## Every board
 
 - **Id:** its firmware defines its board id ([model.md](model.md#board-id)).
-- **Roll call:** it answers `QC,*,WHO?` with one `HERE` line, after a random 0–250 ms delay.
+- **Roll call:** it answers each `WHO?` nonce with one `HERE` line, after a random 0–250 ms delay,
+  on the path the request arrived on first.
+- **Reply path:** it replies on the path a request arrived on.
 - **Line buffer:** it reads request lines of up to 63 characters plus a terminator, so its line
   buffer is at least 64 bytes.
 - **What it ignores:** lines that don't start with `QC,`, and `QC` lines addressed to another

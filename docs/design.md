@@ -44,8 +44,9 @@ Matches PunderCAN, the other shared PunderWorks library, so any board firmware c
 
 Any board can report its capabilities, and any controller can be the client. Nothing in the spec
 assumes a particular droid, board set or wiring. Board ids are defined by each board's firmware. A
-client finds the boards on a link with a roll call (`QC,*,WHO?`), which gets one line back from each
-board after a random delay. The client then asks each board for its capabilities in turn. No
+client finds the boards on a link with a roll call (`QC,*,WHO?,<nonce>`), which gets one line back from
+each board after a random delay. The nonce stops a board with two inbound paths from answering
+twice and looking like a duplicate. The client then asks each board for its capabilities in turn. No
 board has to be set up in the client first. Real setups are kept apart as
 examples ([boards.md](boards.md)).
 

@@ -1,6 +1,11 @@
-{"dir":"request","line":"QC,*,WHO?","expect":{"board":"*","verb":"WHO?"}}
-{"dir":"request","line":"QC,BODY,WHO?","expect":{"board":"BODY","verb":"WHO?"}}
-{"dir":"request","line":"QC,ASTRO,WHO?","ignore":true}
+{"dir":"request","line":"QC,*,WHO?,7","expect":{"board":"*","verb":"WHO?","nonce":"7"}}
+{"dir":"request","line":"QC,*,WHO?,A1Z9","expect":{"board":"*","verb":"WHO?","nonce":"A1Z9"}}
+{"dir":"request","line":"QC,*,WHO?","ignore":true}
+{"dir":"request","line":"QC,*,WHO?,abc","ignore":true}
+{"dir":"request","line":"QC,*,WHO?,ABCDE","ignore":true}
+{"dir":"request","line":"QC,BODY,WHO?,12","expect":{"board":"BODY","verb":"WHO?","nonce":"12"}}
+{"dir":"request","line":"QC,BODY,WHO?","error":{"verb":"WHO?","n":null,"reason":"syntax"}}
+{"dir":"request","line":"QC,ASTRO,WHO?,7","ignore":true}
 {"dir":"request","line":"QC,*,CAPS?","ignore":true}
 {"dir":"request","line":"QC,BODY,CAPS?","expect":{"board":"BODY","verb":"CAPS?"}}
 {"dir":"request","line":"QC,BODY,SERVO,LIST?","expect":{"board":"BODY","cap":"SERVO","verb":"LIST?"}}
@@ -36,7 +41,7 @@
 {"dir":"request","line":"DM:OPEN","ignore":true}
 {"dir":"request","line":":OP01","ignore":true}
 {"dir":"request","line":"QC,BODY,SERVO,SET,3,LABEL,This label is much too long to fit in a line","ignore":true}
-{"dir":"reply","line":"QC,BODY,CAPS,HERE,1,Body Controller","expect":{"board":"BODY","cap":"CAPS","kind":"HERE","protocol":1,"name":"Body Controller"}}
+{"dir":"reply","line":"QC,BODY,CAPS,HERE,7,1,Body Controller","expect":{"board":"BODY","cap":"CAPS","kind":"HERE","nonce":"7","protocol":1,"name":"Body Controller"}}
 {"dir":"reply","line":"QC,BODY,CAPS,HDR,1,ESP32-C3,2.0.0,0,Body Controller","expect":{"board":"BODY","cap":"CAPS","kind":"HDR","protocol":1,"board_type":"ESP32-C3","firmware":"2.0.0","dirty":false,"name":"Body Controller"}}
 {"dir":"reply","line":"QC,BODY,CAPS,HDR,1,ESP32-C3,2.0.0,1,Body Controller,somethingnew","expect":{"board":"BODY","cap":"CAPS","kind":"HDR","protocol":1,"board_type":"ESP32-C3","firmware":"2.0.0","dirty":true,"name":"Body Controller"}}
 {"dir":"reply","line":"QC,BODY,CAPS,DESC,Body panels, arms and the utility arms, on a Maestro.","expect":{"board":"BODY","cap":"CAPS","kind":"DESC","description":"Body panels, arms and the utility arms, on a Maestro."}}

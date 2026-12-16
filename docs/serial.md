@@ -35,8 +35,9 @@ QC,<board>,<CAP>,<VERB or KIND>[,<fields>...]
 | `CAP` | The capability, e.g. `SERVO`, or `CAPS` for the roll call and discovery |
 | `VERB` / `KIND` | In a request, what to do. In a reply, what kind of record the line is |
 
-There are two exceptions, both requests with three fields: the roll call `QC,<board or *>,WHO?` and
-discovery `QC,<board>,CAPS?`.
+There are two exceptions, both requests: the roll call `QC,<board or *>,WHO?,<nonce>` and
+discovery `QC,<board>,CAPS?`, which have no capability field. Their replies, `ERR` included, use `CAPS` as the
+capability.
 
 **Boards:**
 - A board ignores a request addressed to another board id.
@@ -45,6 +46,9 @@ discovery `QC,<board>,CAPS?`.
 - A board ignores a request to `*` other than the roll call.
 - A board answers every request addressed to it, and the roll call, with the reply lines below.
 - A board answers a capability or verb it doesn't support with `ERR` and the reason `unknown`.
+- A board sends a reply back on the path its request arrived on.
+- A board may choose not to read `QC` lines on one of its paths, for example its serial port while
+  its mesh link is up. That's not required.
 
 **Clients:**
 - A client keeps at most one request outstanding per board. A request is finished when its last
@@ -59,6 +63,16 @@ discovery `QC,<board>,CAPS?`.
 **Replies:**
 - After a board sends the first line of a reply, it keeps the rest coming. Each line follows the
   one before within 500 ms.
+
+**A request that arrives twice:**
+- A board with two inbound paths may get the same request on both, and answer it twice.
+- For `WHO?`, the nonce prevents that.
+- For the rest, it's harmless:
+  - `SET`, `MOVE`, `HOME`, `RELAX`, `RESET` and `SAVE` give the same result when repeated.
+  - The client ignores lines from a board that has no request outstanding, such as a second `OK`
+    after it has matched the first.
+- A board with two paths that can both carry the same request should listen for `QC` on only one
+  of them, if it can.
 
 **Collisions:**
 - Only the roll call goes to every board, and its reply is a single line.
@@ -102,42 +116,53 @@ QC,<board>,<CAP>,DESC,[<n>,]<text>
 
 Finds every board on a link without the client knowing any of them in advance.
 
-**Request**, sent by the client on each of its ports:
+**Request:**
 ```
-QC,*,WHO?
+QC,*,WHO?,<nonce>
 ```
-
-`QC,<board>,WHO?` asks one board, to check that it's still there. It gets the same reply.
+- `nonce` is 1–4 characters, `A-Z0-9`. A new one is used for every round, different from the round
+  before; a counter will do.
+- The client sends the same nonce on every port, at the same time.
+- `QC,<board>,WHO?,<nonce>` asks one board, to check that it's still there. It gets the same
+  reply.
 
 **Reply**, one line from every board that hears it:
 ```
-QC,<board>,CAPS,HERE,<protocol>,<name>
+QC,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
 ```
 
 **Boards:**
-- A board waits a random 0–250 ms before it replies, chosen afresh for each roll call. Boards that
-  share a medium, or a bridge with a small buffer, then rarely reply at the same moment.
-- A board sends exactly one `HERE` line for each `WHO?`.
+- A board answers each nonce once, on the path it arrived on first. A board can receive the same
+  request on two paths, for example a mesh broadcast and a bridge that also copies it to the
+  board's serial port. It ignores the second copy.
+  - Remembering the last nonce it answered is enough, since rounds don't overlap.
+- A board waits a random 0–250 ms before it replies, chosen afresh for each nonce. Boards that
+  share a medium, or a bridge with a small buffer, then rarely reply at the same moment. The wait
+  can be a scheduled reply; it needn't block.
+- A `WHO?` to `*` without a valid nonce is ignored. One to the board's own id without a valid
+  nonce gets `QC,<board>,CAPS,ERR,WHO?,-,syntax`.
 
 **Clients:**
-- A client runs at least two rounds on each port. In each round it sends `WHO?` and listens for
-  750 ms: the 250 ms window plus the 500 ms reply timeout.
+- A client runs at least two rounds. In each round it sends `WHO?` on every port with one nonce,
+  and listens for 750 ms: the 250 ms window plus the 500 ms reply timeout.
+- It ignores a `HERE` line whose nonce isn't the current round's.
 - It combines the rounds, so a reply lost in one round turns up in another. Two rounds take
-  1.5 s per port.
-- It records which port each board answered on, and sends that board's later requests there.
+  1.5 s.
+- It records which port each board answered on in the latest round, and sends that board's later
+  requests there. A board with two paths may answer on a different one in each round. That's not
+  an error.
 
 **Duplicate ids:**
-- What counts as a duplicate:
-  - two `HERE` lines with the same id in one round;
-  - the same id answering on two ports.
+- What counts as a duplicate: two `HERE` lines with the same id and the same nonce, on the same
+  port or on different ones. One board answers a nonce only once, so two answers mean two boards.
 - The client logs an error and doesn't send that id any request until the user fixes it.
 - It does nothing else about it.
 
 **Example:**
 ```
-> QC,*,WHO?
-< QC,DOMEC,CAPS,HERE,1,Dome Controller
-< QC,BODY,CAPS,HERE,1,Body Controller
+> QC,*,WHO?,7
+< QC,DOMEC,CAPS,HERE,7,1,Dome Controller
+< QC,BODY,CAPS,HERE,7,1,Body Controller
 ```
 
 ## Discovery
@@ -239,7 +264,7 @@ With every field at its limit and the longest board id (6 characters):
 |---|---|---|
 | `SERVO,SET,<n>,GROUP` request | 62 | 63 |
 | `SERVO,SET,<n>,POS` request | 48 | 63 |
-| `CAPS,HERE` reply | 48 | 179 |
+| `CAPS,HERE` reply | 53 | 179 |
 | `CAPS,HDR` reply | 79 | 179 |
 | `SERVO,REC` reply, with all 26 flag letters | 147 | 179 |
 | `CMD,REC` reply | 91 | 179 |
