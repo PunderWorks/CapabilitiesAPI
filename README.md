@@ -4,12 +4,14 @@
 
 The Droid Capabilities schema and interfaces. A PunderWorks droid controller or board uses it to
 describe what it can do, so every device describes itself the same way. The schema is
-language-neutral, because boards implement it in C++ or in Rust. This repo holds the definition
-and a C++ library for ESP32 and Arduino boards; it has no hardware of its own.
+language-neutral, because boards implement it in C++ or in Rust. This repo holds the definition,
+a C++ library for ESP32 and Arduino boards, and a Rust crate for Rust firmware; it has no hardware
+of its own.
 
 ## Status
 
-**Spec agreed. The C++ line parser, formatter, board side and client side are done. CAN is next.**
+**v0.1.0 released: the C++ library, both sides, on serial and CAN. The Rust crate has its line
+codec; its board side is next.**
 
 | Document | Contents |
 |---|---|
@@ -19,7 +21,6 @@ and a C++ library for ESP32 and Arduino boards; it has no hardware of its own.
 | [docs/boards.md](docs/boards.md) | What every board and bridge must do |
 | [docs/design.md](docs/design.md) | Decisions, with their reasons |
 
-v0.1.0 is the first release: protocol 1, and the C++ library for boards and clients on serial and CAN. A Rust implementation follows in this repo.
 
 ## Supported targets
 
@@ -28,6 +29,7 @@ v0.1.0 is the first release: protocol 1, and the C++ library for boards and clie
 | ESP32-S3, ESP32-C3 | Arduino on ESP-IDF (pioarduino) | Compile |
 | Arduino Uno and other AVR boards | avr-gcc, C++11 | Compile |
 | Native (host) | GCC or clang | Unit tests, ASan, UBSan, coverage |
+| Rust, `no_std` (e.g. ESP32-C5, `riscv32imac-unknown-none-elf`) | Rust 1.100.1 | Build, plus tests, clippy and coverage on the host |
 
 ## Using it
 
@@ -99,6 +101,20 @@ lib_deps =
 
 PunderCAN v0.4.0 is the first release with the `punderworks.capi.Exchange` service.
 
+### Rust
+
+[`rust/`](rust) is the `capabilities` crate: `no_std`, no heap, no dependencies. Add it as a git
+dependency with a pinned tag (once a release includes it):
+
+```toml
+[dependencies]
+capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "vX.Y.Z" }
+```
+
+It has the line codec so far: `parse_request` and `format_reply` for boards, `format_request` and
+`parse_reply` for clients, `LineWriter` and the checksum. A request or reply body is an enum with
+one variant per kind of line. A board side like C++'s `Board` comes next.
+
 ## Development
 
 Requires [PlatformIO](https://platformio.org/) Core, and [gcovr](https://gcovr.com/) for coverage.
@@ -112,6 +128,13 @@ scripts/coverage.sh --fail-under 80
 
 # Compile the example for a board, as CI does
 pio ci examples/servo_board --lib . --board uno
+
+# Rust (in rust/): tests, lints, the no_std build and coverage, as CI runs them
+cd rust
+cargo test
+cargo fmt --check && cargo clippy --all-targets -- -D warnings
+cargo build --target riscv32imac-unknown-none-elf
+cargo llvm-cov --fail-under-lines 80
 ```
 
 ## Repository layout
@@ -120,6 +143,7 @@ pio ci examples/servo_board --lib . --board uno
 |---|---|
 | [`src/CapabilitiesAPI.h`](src/CapabilitiesAPI.h) | Umbrella header for the Arduino IDE |
 | [`src/capabilities/`](src/capabilities) | The library's portable core |
+| [`rust/`](rust) | The Rust crate, `capabilities` |
 | [`test/`](test) | Native unit tests |
 | [`examples/`](examples) | Sketches; CI compiles them for every supported board (the `can_*` ones for the ESP32s) |
 | [`docs/`](docs) | The spec, design notes and decisions |

@@ -142,6 +142,17 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 
 - A Rust implementation will live here, beside the C++ one, so both follow one spec and one set of
   vectors. It comes after the C++ library. DroidPowerSense adopts it later.
+- **The crate:** `capabilities`, in `rust/`. It is `no_std`, uses no heap and has no dependencies,
+  so it runs on DroidPowerSense's ESP32-C5 (`riscv32imac-unknown-none-elf`) and on a host alike.
+  Its toolchain is pinned to the one DroidPowerSense uses.
+- **Same rules, Rust shapes:** it follows the spec and passes the same vectors as the C++ library,
+  but it isn't a line-for-line port. A request or reply body is an enum with one variant per kind
+  of line, where C++ uses a flat struct with `has…` flags, so a value that can't go on the wire
+  can't be built. Text fields borrow from the line, like C++'s spans.
+- **Order:** the line codec first, then the board side (DroidPowerSense is a board). A Rust client
+  waits until a Rust controller needs one.
+- **The language-neutral definition is still the docs and the vectors.** Both implementations keep
+  their own copies of the limits and names. The vectors catch a copy that drifts.
 
 ### Pinging a known board, and spotting a reflash
 

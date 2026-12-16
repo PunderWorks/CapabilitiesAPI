@@ -71,6 +71,23 @@ scripts/coverage.sh --fail-under 80
   threshold catches regressions and is not a target. Don't lower it, or grow the exclusion list,
   to get a PR through.
 
+### Rust
+
+```
+cd rust
+cargo test
+cargo fmt --check && cargo clippy --all-targets -- -D warnings
+cargo build --target riscv32imac-unknown-none-elf
+cargo llvm-cov --fail-under-lines 80
+```
+
+- The crate in `rust/` is `no_std`, with no heap and no dependencies (`serde_json` is a
+  dev-dependency, for reading the vectors in tests). `rust/rust-toolchain.toml` pins the
+  toolchain DroidPowerSense uses, and the no_std build proves nothing pulls in `std`.
+- Clippy runs with `pedantic` warnings as errors. `tests/vectors.rs` runs every case in
+  `vectors/serial.jsonl`, as the C++ `test_vectors` does.
+- CI fails below 80 % line coverage of the crate, on the same terms as the C++ floor.
+
 ## CI
 
 `.github/workflows/ci.yml`. The only required check on `main` is `CI Result`, a final job that
@@ -94,5 +111,5 @@ via `git log --oneline` or `gh pr view <branch> --json state`, then `git branch 
 
 ## Releases
 
-Bump `version` in both `library.json` and `library.properties` together, then tag `vX.Y.Z` on
-`main`. Boards pin a tag in `lib_deps`.
+Bump `version` in `library.json`, `library.properties` and `rust/Cargo.toml` together, then tag
+`vX.Y.Z` on `main`. Boards pin a tag in `lib_deps`, or in a Cargo git dependency.
