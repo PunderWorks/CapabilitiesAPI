@@ -20,7 +20,7 @@
 {"dir":"request","line":"CAPI,BOARDA,SERVO,SET,3,LABEL,Left Door*F0","expect":{"board":"BOARDA","cap":"SERVO","verb":"SET","n":3,"field":"LABEL","label":"Left Door"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,SET,3,LABEL,Left Door","expect":{"board":"BOARDA","cap":"SERVO","verb":"SET","n":3,"field":"LABEL","label":"Left Door"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,SET,3,GROUP,Body/Doors*B0","expect":{"board":"BOARDA","cap":"SERVO","verb":"SET","n":3,"field":"GROUP","group":"Body/Doors"}}
-{"dir":"request","line":"CAPI,BOARDA,SERVO,SET,3,GROUP,ABCDEFGHIJ/KLMNOPQRS/TUVWXYZ0*52","expect":{"board":"BOARDA","cap":"SERVO","verb":"SET","n":3,"field":"GROUP","group":"ABCDEFGHIJ/KLMNOPQRS/TUVWXYZ0"}}
+{"dir":"request","line":"CAPI,BOARDA,SERVO,SET,3,GROUP,ABCDEFGHIJ/KLMNOPQRS/TUVWXYZ*F4","expect":{"board":"BOARDA","cap":"SERVO","verb":"SET","n":3,"field":"GROUP","group":"ABCDEFGHIJ/KLMNOPQRS/TUVWXYZ"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,SAVE*52","expect":{"board":"BOARDA","cap":"SERVO","verb":"SAVE"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,RESET,**6F","expect":{"board":"BOARDA","cap":"SERVO","verb":"RESET","n":"*"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,RESET,*","expect":{"board":"BOARDA","cap":"SERVO","verb":"RESET","n":"*"}}
@@ -36,6 +36,7 @@
 {"dir":"request","line":"CAPI,BOARDA,SERVO,MOVE,3*98","error":{"verb":"MOVE","n":3,"reason":"syntax"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,MOVE,3,0150*45","error":{"verb":"MOVE","n":3,"reason":"syntax"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,MOVE,3,Open*D9","error":{"verb":"MOVE","n":3,"reason":"syntax"}}
+{"dir":"request","line":"CAPI,BOARDA,SERVO,LIST?,300*E2","error":{"verb":"LIST?","n":null,"reason":"index"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,SET,x,CLOSED,1000*06","error":{"verb":"SET","n":null,"reason":"syntax"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,SET,3,CLOSED,70000*33","error":{"verb":"SET","n":3,"reason":"range"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,SET,3,SPEED,-5*3D","error":{"verb":"SET","n":3,"reason":"syntax"}}

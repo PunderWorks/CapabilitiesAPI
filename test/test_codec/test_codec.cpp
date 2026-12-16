@@ -1,0 +1,380 @@
+// Requests and replies beyond the shared vectors: the worst-case lengths in
+// docs/serial.md, formatting refusals, and parser edges.
+
+#include <string.h>
+#include <unity.h>
+
+#include "capabilities/checksum.h"
+#include "capabilities/reply.h"
+#include "capabilities/request.h"
+
+using namespace capabilities;
+
+namespace {
+
+const uint8_t kAll = kServoCapability | kCmdCapability;
+
+Span S(const char* text) { return Span::of(text); }
+
+// A run of `count` copies of `c`, valid for the duration of the test.
+Span repeat(char c, uint8_t count) {
+  static char buffers[4][256];
+  static int next = 0;
+  char* buffer = buffers[next++ % 4];
+  memset(buffer, c, count);
+  buffer[count] = '\0';
+  return Span::of(buffer, count);
+}
+
+RequestStatus parse(const char* line, Request& request, uint8_t capabilities = kAll) {
+  return parseRequest(line, strlen(line), "BOARDA", capabilities, request);
+}
+
+// Appends a checksum to `body`.
+const char* sign(const char* body) {
+  static char line[256];
+  size_t length = strlen(body);
+  memcpy(line, body, length);
+  writeChecksum(body, length, line + length);
+  line[length + 3] = '\0';
+  return line;
+}
+
+Request servoRequest(Verb verb) {
+  Request request = Request();
+  request.board = S("BOARDA");
+  request.capability = Capability::kServo;
+  request.verb = verb;
+  return request;
+}
+
+Reply baseReply(Capability capability, ReplyKind kind) {
+  Reply reply = Reply();
+  reply.board = S("BOARDA");
+  reply.capability = capability;
+  reply.kind = kind;
+  return reply;
+}
+
+BoardInfo longestInfo() {
+  BoardInfo info = BoardInfo();
+  info.protocol = 255;
+  info.boardType = repeat('T', kMaxBoardTypeLength);
+  info.firmware = repeat('F', kMaxFirmwareLength);
+  info.firmwareDate = S("2026-12-01");
+  info.hasConfigRev = true;
+  info.configRev = 65535;
+  info.dirty = true;
+  info.name = repeat('N', kMaxNameLength);
+  return info;
+}
+
+// docs/serial.md "Worst-case lengths": every field at its limit, the longest
+// board id, and the checksum.
+void test_worst_case_lengths(void) {
+  char line[kReplyBufferSize];
+
+  Request group = servoRequest(Verb::kSet);
+  group.hasIndex = true;
+  group.index = 254;
+  group.field = ServoField::kGroup;
+  group.text = repeat('G', kMaxGroupLength);
+  TEST_ASSERT_EQUAL(63, formatRequest(group, line, sizeof(line)));
+
+  Request label = group;
+  label.field = ServoField::kLabel;
+  label.text = repeat('L', kMaxLabelLength);
+  TEST_ASSERT_EQUAL(59, formatRequest(label, line, sizeof(line)));
+
+  Request move = servoRequest(Verb::kMove);
+  move.hasIndex = true;
+  move.index = 254;
+  move.hasValue = true;
+  move.value = 65535;
+  move.hasMs = true;
+  move.ms = 65535;
+  TEST_ASSERT_EQUAL(41, formatRequest(move, line, sizeof(line)));
+
+  Reply here = baseReply(Capability::kCaps, ReplyKind::kHere);
+  here.nonce = S("ABCD");
+  here.info = longestInfo();
+  TEST_ASSERT_EQUAL(108, formatReply(here, line, sizeof(line)));
+
+  Reply header = baseReply(Capability::kCaps, ReplyKind::kHeader);
+  header.info = longestInfo();
+  TEST_ASSERT_EQUAL(121, formatReply(header, line, sizeof(line)));
+
+  Reply servo = baseReply(Capability::kServo, ReplyKind::kRecord);
+  ServoRecord& s = servo.servo;
+  s.index = 254;
+  s.channel = repeat('C', kMaxChannelLength);
+  s.group = repeat('G', kMaxGroupLength);
+  s.legacyMask = 0xFFFFFFFF;
+  s.flags = S("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  s.closedUs = s.openUs = s.speedMs = 65535;
+  s.hasAccel = true;
+  s.accel = 255;
+  s.state = ServoState::kMoving;
+  s.label = repeat('L', kMaxLabelLength);
+  TEST_ASSERT_EQUAL(154, formatReply(servo, line, sizeof(line)));
+
+  Reply command = baseReply(Capability::kCmd, ReplyKind::kRecord);
+  command.command.index = 254;
+  command.command.hasDuration = true;
+  command.command.durationMs = 65535;
+  command.command.command = repeat('C', kMaxCommandLength);
+  TEST_ASSERT_EQUAL(96, formatReply(command, line, sizeof(line)));
+
+  Reply description = baseReply(Capability::kCmd, ReplyKind::kDescription);
+  description.hasIndex = true;
+  description.index = 254;
+  description.text = repeat('D', kMaxDescriptionLength);
+  TEST_ASSERT_EQUAL(156, formatReply(description, line, sizeof(line)));
+}
+
+void test_request_edges(void) {
+  Request r;
+  // Fields after the known ones are ignored.
+  TEST_ASSERT_EQUAL(RequestStatus::kOk, parse("CAPI,BOARDA,SERVO,HOME,later", r));
+  // Nothing after the board id.
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kUnknown, r.reason);
+  // A capability with no verb.
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kSyntax, r.reason);
+  // A capability this board doesn't answer.
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,LIST?", r, kCmdCapability));
+  TEST_ASSERT_EQUAL(ErrorReason::kUnknown, r.reason);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,CMD,LIST?", r, kServoCapability));
+  // CMD has only LIST?, and SERVO has no CAPS? verb.
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,CMD,SET,1", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kUnknown, r.reason);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,CAPS?", r));
+  // An empty LIST? index means none; CMD takes one too.
+  TEST_ASSERT_EQUAL(RequestStatus::kOk, parse("CAPI,BOARDA,SERVO,LIST?,", r));
+  TEST_ASSERT_FALSE(r.hasIndex);
+  TEST_ASSERT_EQUAL(RequestStatus::kOk, parse("CAPI,BOARDA,CMD,LIST?,4", r));
+  TEST_ASSERT_EQUAL(4, r.index);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,CMD,LIST?,*", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kSyntax, r.reason);
+  // Missing pieces of SET, RESET and MOVE.
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,SET", r));
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,SET,1", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kSyntax, r.reason);
+  const char* missingValue[] = {"CLOSED", "ACCEL", "LABEL", "GROUP"};
+  for (const char* field : missingValue) {
+    char line[64] = "CAPI,BOARDA,SERVO,SET,1,";
+    strcat(line, field);
+    TEST_ASSERT_EQUAL_MESSAGE(RequestStatus::kError, parse(line, r), field);
+    TEST_ASSERT_EQUAL_MESSAGE(ErrorReason::kSyntax, r.reason, field);
+  }
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,SET,1,ACCEL,256", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kRange, r.reason);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,RESET", r));
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,MOVE,1,", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kSyntax, r.reason);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,MOVE,1,%", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kSyntax, r.reason);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,MOVE,1,70000", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kRange, r.reason);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,MOVE,1,50%,x", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kSyntax, r.reason);
+  // An empty ms counts as none.
+  TEST_ASSERT_EQUAL(RequestStatus::kOk, parse("CAPI,BOARDA,SERVO,MOVE,1,50%,", r));
+  TEST_ASSERT_FALSE(r.hasMs);
+  // Not CAPI, empty, or unprintable.
+  TEST_ASSERT_EQUAL(RequestStatus::kIgnore, parse("CAPX,BOARDA,CAPS?", r));
+  TEST_ASSERT_EQUAL(RequestStatus::kIgnore, parse("CAPI", r));
+  TEST_ASSERT_EQUAL(RequestStatus::kIgnore, parse("CAPI,", r));
+  TEST_ASSERT_EQUAL(RequestStatus::kIgnore, parse("CAPI,BOARDA,CAPS?\t", r));
+  TEST_ASSERT_EQUAL(RequestStatus::kOk, parse(sign("CAPI,BOARDA,SERVO,RELAX,*"), r));
+  TEST_ASSERT_EQUAL(kAllItems, r.index);
+}
+
+void test_format_request_refusals(void) {
+  char line[kRequestBufferSize];
+  Request r = servoRequest(Verb::kHome);
+  r.board = S("board");
+  TEST_ASSERT_EQUAL(0, formatRequest(r, line, sizeof(line)));
+  r.board = S("*");
+  TEST_ASSERT_EQUAL(0, formatRequest(r, line, sizeof(line)));  // `*` is only for WHO?
+  r.verb = Verb::kWho;
+  r.nonce = S("toolong");
+  TEST_ASSERT_EQUAL(0, formatRequest(r, line, sizeof(line)));
+  r.nonce = S("7");
+  TEST_ASSERT_EQUAL(13 + 3, formatRequest(r, line, sizeof(line)));
+
+  Request caps = servoRequest(Verb::kCapsQuery);
+  TEST_ASSERT_EQUAL(17 + 3, formatRequest(caps, line, sizeof(line)));
+  Request other = servoRequest(Verb::kList);
+  other.capability = Capability::kOther;
+  TEST_ASSERT_EQUAL(0, formatRequest(other, line, sizeof(line)));
+
+  Request relax = servoRequest(Verb::kRelax);
+  TEST_ASSERT_EQUAL(0, formatRequest(relax, line, sizeof(line)));  // needs an index
+  relax.hasIndex = true;
+  relax.index = kAllItems;
+  TEST_ASSERT_NOT_EQUAL(0, formatRequest(relax, line, sizeof(line)));
+  Request list = servoRequest(Verb::kList);
+  list.hasIndex = true;
+  list.index = kAllItems;  // `*` only for RESET and RELAX
+  TEST_ASSERT_EQUAL(0, formatRequest(list, line, sizeof(line)));
+  list.index = kMaxIndex;
+  TEST_ASSERT_NOT_EQUAL(0, formatRequest(list, line, sizeof(line)));
+
+  Request set = servoRequest(Verb::kSet);
+  set.hasIndex = true;
+  set.index = 1;
+  set.field = ServoField::kLabel;
+  set.text = S("Door=Left");
+  TEST_ASSERT_EQUAL(0, formatRequest(set, line, sizeof(line)));
+  set.field = ServoField::kGroup;
+  set.text = S("Body//Doors");
+  TEST_ASSERT_EQUAL(0, formatRequest(set, line, sizeof(line)));
+  set.field = ServoField::kAccel;
+  set.hasValue = true;
+  set.value = 256;
+  TEST_ASSERT_EQUAL(0, formatRequest(set, line, sizeof(line)));
+  set.field = ServoField::kClosed;
+  set.hasValue = false;
+  TEST_ASSERT_EQUAL(0, formatRequest(set, line, sizeof(line)));
+
+  Request move = servoRequest(Verb::kMove);
+  move.hasIndex = true;
+  move.index = 1;
+  TEST_ASSERT_EQUAL(0, formatRequest(move, line, sizeof(line)));  // no target
+  move.hasValue = true;
+  move.unit = MoveUnit::kPercent;
+  move.value = 101;
+  TEST_ASSERT_EQUAL(0, formatRequest(move, line, sizeof(line)));
+}
+
+bool parseLine(const char* body, Reply& reply) {
+  const char* line = sign(body);
+  return parseReply(line, strlen(line), reply);
+}
+
+void test_reply_edges(void) {
+  Reply r;
+  // HERE, HDR and CAP belong to CAPS; REC to SERVO and CMD.
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,SERVO,HERE,7,1,A,1,,", r));
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,SERVO,HDR,1,T,1,,,0,A", r));
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,CMD,CAP,SERVO,1", r));
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,CAPS,REC,0", r));
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,LASER,END", r));
+  TEST_ASSERT_FALSE(parseLine("CAPI,board,CAPS,END", r));
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,CAPS", r));
+  TEST_ASSERT_FALSE(parseLine("CAPX,BOARDA,CAPS,END", r));
+  // Malformed fields.
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,CAPS,HDR,1,T,1,,,2,A", r));  // dirty
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,CAPS,HDR,0,T,1,,,0,A", r));  // protocol
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,CAPS,HERE,7,1,A,1,,x", r));  // config_rev
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,CAPS,CAP,SERVO,1,255", r));  // count
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,SERVO,REC,0,M0,,ff,,1,2,3,,idle,", r));  // mask
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,SERVO,REC,0,M0,,0,,1,2,3,,,", r));  // state
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,SERVO,OK,SET,x", r));
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,SERVO,OK,SET", r));
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,SERVO,ERR,SET,1,", r));
+  TEST_ASSERT_FALSE(parseLine("CAPI,BOARDA,CMD,DESC,x,text", r));
+  // A DESC of 129 characters is too long.
+  char desc[200] = "CAPI,BOARDA,CAPS,DESC,";
+  strcat(desc, repeat('D', 129).data);
+  TEST_ASSERT_FALSE(parseLine(desc, r));
+  // An empty board description.
+  TEST_ASSERT_TRUE(parseLine("CAPI,BOARDA,CAPS,DESC", r));
+  TEST_ASSERT_TRUE(r.text.empty());
+  // An error reason from a newer board is kept as written.
+  TEST_ASSERT_TRUE(parseLine("CAPI,BOARDA,SERVO,ERR,MOVE,-,busy", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kOther, r.reason);
+  TEST_ASSERT_TRUE(r.reasonName.equals("busy"));
+  char line[kReplyBufferSize];
+  TEST_ASSERT_EQUAL_STRING_LEN("CAPI,BOARDA,SERVO,ERR,MOVE,-,busy*", line,
+                               formatReply(r, line, sizeof(line)) - 2);
+  // Too long, or unprintable.
+  char longLine[200] = "CAPI,BOARDA,CAPS,DESC,";
+  strcat(longLine, repeat('D', 160).data);
+  TEST_ASSERT_FALSE(parseReply(longLine, strlen(longLine), r));
+  TEST_ASSERT_FALSE(parseReply("CAPI,BOARDA,CAPS,END\x01*00", 24, r));
+}
+
+void test_format_reply_refusals(void) {
+  char line[kReplyBufferSize];
+  Reply r = baseReply(Capability::kCaps, ReplyKind::kEnd);
+  r.board = S("");
+  TEST_ASSERT_EQUAL(0, formatReply(r, line, sizeof(line)));
+  r.board = S("BOARDA");
+  r.capability = Capability::kOther;  // no name to write
+  TEST_ASSERT_EQUAL(0, formatReply(r, line, sizeof(line)));
+  r.capabilityName = S("LASER");  // a board echoing an unknown capability
+  TEST_ASSERT_NOT_EQUAL(0, formatReply(r, line, sizeof(line)));
+
+  Reply here = baseReply(Capability::kServo, ReplyKind::kHere);
+  here.nonce = S("7");
+  here.info = longestInfo();
+  TEST_ASSERT_EQUAL(0, formatReply(here, line, sizeof(line)));  // HERE is CAPS's
+  here.capability = Capability::kCaps;
+  here.info.firmwareDate = S("Dec 1");
+  TEST_ASSERT_EQUAL(0, formatReply(here, line, sizeof(line)));
+  here.info.firmwareDate = S("");
+  here.info.name = S("");
+  TEST_ASSERT_EQUAL(0, formatReply(here, line, sizeof(line)));
+
+  Reply header = baseReply(Capability::kCaps, ReplyKind::kHeader);
+  header.info = longestInfo();
+  header.info.protocol = 0;
+  TEST_ASSERT_EQUAL(0, formatReply(header, line, sizeof(line)));
+
+  Reply cap = baseReply(Capability::kCaps, ReplyKind::kCapability);
+  cap.entry.name = S("servo");
+  cap.entry.version = 1;
+  TEST_ASSERT_EQUAL(0, formatReply(cap, line, sizeof(line)));
+  cap.entry.name = S("SERVO");
+  cap.entry.hasCount = true;
+  cap.entry.count = 255;
+  TEST_ASSERT_EQUAL(0, formatReply(cap, line, sizeof(line)));
+
+  Reply desc = baseReply(Capability::kCmd, ReplyKind::kDescription);
+  desc.text = S("no index");
+  TEST_ASSERT_EQUAL(0, formatReply(desc, line, sizeof(line)));
+
+  Reply servo = baseReply(Capability::kServo, ReplyKind::kRecord);
+  servo.servo.channel = S("M0");
+  servo.servo.state = ServoState::kUnknown;
+  TEST_ASSERT_EQUAL(0, formatReply(servo, line, sizeof(line)));
+  servo.servo.state = ServoState::kIdle;
+  TEST_ASSERT_NOT_EQUAL(0, formatReply(servo, line, sizeof(line)));
+  servo.servo.label = S("A=B");
+  TEST_ASSERT_EQUAL(0, formatReply(servo, line, sizeof(line)));
+
+  Reply rec = baseReply(Capability::kCaps, ReplyKind::kRecord);
+  TEST_ASSERT_EQUAL(0, formatReply(rec, line, sizeof(line)));
+  Reply command = baseReply(Capability::kCmd, ReplyKind::kRecord);
+  command.command.command = S("");
+  TEST_ASSERT_EQUAL(0, formatReply(command, line, sizeof(line)));
+
+  Reply err = baseReply(Capability::kServo, ReplyKind::kError);
+  err.verb = S("MOVE");
+  err.reason = ErrorReason::kOther;  // with no reason name
+  TEST_ASSERT_EQUAL(0, formatReply(err, line, sizeof(line)));
+  Reply ok = baseReply(Capability::kServo, ReplyKind::kOk);
+  ok.verb = S("RESET");
+  ok.hasIndex = true;
+  ok.index = kAllItems;  // `*` is echoed as `-`
+  TEST_ASSERT_EQUAL_STRING_LEN("CAPI,BOARDA,SERVO,OK,RESET,-*", line,
+                               formatReply(ok, line, sizeof(line)) - 2);
+}
+
+}  // namespace
+
+void setUp(void) {}
+void tearDown(void) {}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_worst_case_lengths);
+  RUN_TEST(test_request_edges);
+  RUN_TEST(test_format_request_refusals);
+  RUN_TEST(test_reply_edges);
+  RUN_TEST(test_format_reply_refusals);
+  return UNITY_END();
+}
