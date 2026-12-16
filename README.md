@@ -10,8 +10,8 @@ of its own.
 
 ## Status
 
-**v0.2.0: the C++ library, both sides, on serial and CAN, and the Rust crate's line codec. The
-Rust board side is next.**
+**v0.2.0: the C++ library, both sides, on serial and CAN, and the Rust crate's line codec. Since
+then: command prefixes, and the Rust board side.**
 
 | Document | Contents |
 |---|---|
@@ -111,9 +111,13 @@ dependency with a pinned tag:
 capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "v0.2.0" }
 ```
 
-It has the line codec so far: `parse_request` and `format_reply` for boards, `format_request` and
-`parse_reply` for clients, `LineWriter` and the checksum. A request or reply body is an enum with
-one variant per kind of line. A board side like C++'s `Board` comes next.
+| Item | For |
+|---|---|
+| `parse_request`, `format_reply`, `format_request`, `parse_reply` | The line codec. A request or reply body is an enum with one variant per kind of line |
+| `LineWriter`, `crc8`, `check_checksum`, `write_checksum` | Building a line field by field, and the checksum on its own |
+| `Board`, with your `ServoHandler` and `CommandHandler` | Boards: answer every request from the board's description and its handlers, as C++'s `Board` does. `answer_exchange` is the form for CAN's Exchange |
+
+There is no Rust client yet: one comes when a Rust controller needs it.
 
 ## Development
 

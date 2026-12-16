@@ -1,0 +1,537 @@
+//! Board: every request answered from a description and fake handlers, line
+//! by line, as C++'s `test/test_board` checks the same behaviour.
+
+use capabilities::{
+    Board, BoardDescription, ChecksumStatus, CommandHandler, CommandRecord, ErrorReason, FlagCapabilities,
+    Index, MAX_REPLY_LENGTH, ServoHandler, ServoMove, ServoRecord, ServoSetting, ServoState, check_checksum,
+    move_duration_ms, percent_to_us,
+};
+
+struct FakeServo {
+    channel: &'static str,
+    flags: &'static str,
+    closed_us: u16,
+    open_us: u16,
+    label: String,
+}
+
+/// Three servos: a panel, a managed one, and one mounted the other way round.
+struct FakeServos {
+    servos: [FakeServo; 3],
+    next_result: Result<(), ErrorReason>,
+    calls: usize,
+    last_call: String,
+    last_move: Option<ServoMove>,
+}
+
+impl FakeServos {
+    fn new() -> Self {
+        let servo = |channel, flags, closed_us, open_us, label: &str| FakeServo {
+            channel,
+            flags,
+            closed_us,
+            open_us,
+            label: label.to_string(),
+        };
+        FakeServos {
+            servos: [
+                servo("M0", "P", 1000, 2000, "Panel 1"),
+                servo("M1", "M", 1500, 1500, "Holo"),
+                servo("M2", "", 2100, 900, "Arm"),
+            ],
+            next_result: Ok(()),
+            calls: 0,
+            last_call: String::new(),
+            last_move: None,
+        }
+    }
+
+    fn record(&mut self, call: String) -> Result<(), ErrorReason> {
+        self.last_call = call;
+        self.calls += 1;
+        self.next_result
+    }
+}
+
+fn index_text(index: Index) -> String {
+    match index {
+        Index::All => "*".into(),
+        Index::Item(index) => index.to_string(),
+    }
+}
+
+impl ServoHandler for FakeServos {
+    fn servo_count(&self) -> u8 {
+        3
+    }
+    fn servo_record(&self, index: u8) -> ServoRecord<'_> {
+        let s = &self.servos[usize::from(index)];
+        ServoRecord {
+            index: 99, // the board puts in the right index
+            channel: s.channel,
+            group: "Body",
+            legacy_mask: 0,
+            flags: s.flags,
+            closed_us: s.closed_us,
+            open_us: s.open_us,
+            speed_ms: 500,
+            accel: None,
+            state: ServoState::Idle,
+            label: &s.label,
+        }
+    }
+    fn set_servo(&mut self, index: u8, setting: ServoSetting<'_>) -> Result<(), ErrorReason> {
+        if let (Ok(()), ServoSetting::Label(label)) = (self.next_result, setting) {
+            self.servos[usize::from(index)].label = label.to_string();
+        }
+        self.record(format!("set {index} {}", setting.field().name()))
+    }
+    fn move_servo(&mut self, index: u8, servo_move: ServoMove) -> Result<(), ErrorReason> {
+        self.last_move = Some(servo_move);
+        self.record(format!("move {index} {}", servo_move.us))
+    }
+    fn home_servos(&mut self) -> Result<(), ErrorReason> {
+        self.record("home".into())
+    }
+    fn relax_servos(&mut self, index: Index) -> Result<(), ErrorReason> {
+        self.record(format!("relax {}", index_text(index)))
+    }
+    fn reset_servos(&mut self, index: Index) -> Result<(), ErrorReason> {
+        self.record(format!("reset {}", index_text(index)))
+    }
+    fn save_servos(&mut self) -> Result<(), ErrorReason> {
+        self.record("save".into())
+    }
+}
+
+struct FakeCommands;
+
+impl CommandHandler for FakeCommands {
+    fn command_count(&self) -> u8 {
+        3
+    }
+    fn command_record(&self, index: u8) -> (CommandRecord<'_>, &str) {
+        let commands = [":OP01", ":SE01", "@1T5"];
+        let descriptions = ["Open panel 1", "", "Scream, then stop"];
+        let i = usize::from(index);
+        let record = CommandRecord {
+            index: 99,
+            duration_ms: (index == 1).then_some(2500),
+            command: commands[i],
+        };
+        (record, descriptions[i])
+    }
+}
+
+fn description(text: &'static str) -> BoardDescription<'static> {
+    BoardDescription {
+        id: "BOARDA",
+        name: "Board A",
+        board_type: "ESP32-C3",
+        firmware: "2.0.0+g3d811a2",
+        firmware_date: "2026-12-01",
+        description: text,
+        ..BoardDescription::default()
+    }
+}
+
+/// Every line of the answer to `request` from line `from`, without
+/// checksums, joined by `|`. Empty lines show as `-`.
+fn ask<S: ServoHandler, C: CommandHandler>(board: &mut Board<'_, S, C>, request: &str, from: u8) -> String {
+    let mut lines = Vec::new();
+    let mut out = [0u8; MAX_REPLY_LENGTH];
+    for index in from.. {
+        let answer = board.answer(request.as_bytes(), index, &mut out);
+        if answer.length == 0 {
+            lines.push("-".to_string());
+        } else {
+            let (status, body) = check_checksum(&out[..answer.length]);
+            assert_eq!(status, ChecksumStatus::Valid, "{request}");
+            lines.push(String::from_utf8(body.to_vec()).unwrap());
+        }
+        if !answer.more {
+            break;
+        }
+    }
+    lines.join("|")
+}
+
+#[test]
+fn roll_call() {
+    let mut board = Board::new(description(""), 12)
+        .with_servos(FakeServos::new())
+        .with_commands(FakeCommands);
+    let mut out = [0u8; MAX_REPLY_LENGTH];
+    let answer = board.answer(b"CAPI,*,WHO?,7", 0, &mut out);
+    assert!(answer.roll_call);
+    assert!(!answer.more);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,WHO?,8", 0),
+        "CAPI,BOARDA,CAPS,HERE,8,1,Board A,2.0.0+g3d811a2,2026-12-01,12"
+    );
+    // A nonce is answered once, wherever its copies arrive.
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,WHO?,8", 0), "-");
+    assert_eq!(ask(&mut board, "CAPI,*,WHO?,8", 0), "-");
+    // Not on a later page.
+    assert_eq!(ask(&mut board, "CAPI,*,WHO?,9", 1), "-");
+    // A WHO? to this board without a nonce.
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,WHO?", 0),
+        "CAPI,BOARDA,CAPS,ERR,WHO?,-,syntax"
+    );
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,WHO?", 1), "-");
+    // Not for this board.
+    assert_eq!(ask(&mut board, "CAPI,OTHER,WHO?,3", 0), "-");
+}
+
+#[test]
+fn discovery() {
+    let flags = FlagCapabilities {
+        ota: true,
+        can_firmware: true,
+        wifi_ap: true,
+    };
+    let mut full = Board::new(
+        BoardDescription {
+            flags,
+            ..description("Panels, on a Maestro.")
+        },
+        0,
+    )
+    .with_servos(FakeServos::new())
+    .with_commands(FakeCommands);
+    assert_eq!(
+        ask(&mut full, "CAPI,BOARDA,CAPS?", 0),
+        "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|\
+         CAPI,BOARDA,CAPS,DESC,Panels, on a Maestro.|\
+         CAPI,BOARDA,CAPS,CAP,SERVO,1,3|CAPI,BOARDA,CAPS,CAP,CMD,1,3|\
+         CAPI,BOARDA,CAPS,CAP,OTA,1|CAPI,BOARDA,CAPS,CAP,CANFW,1|CAPI,BOARDA,CAPS,CAP,WIFIAP,1|\
+         CAPI,BOARDA,CAPS,END"
+    );
+    // Paging from the middle, and past the end.
+    assert_eq!(
+        ask(&mut full, "CAPI,BOARDA,CAPS?", 6),
+        "CAPI,BOARDA,CAPS,CAP,WIFIAP,1|CAPI,BOARDA,CAPS,END"
+    );
+    assert_eq!(ask(&mut full, "CAPI,BOARDA,CAPS?", 8), "-");
+
+    let mut bare = Board::new(description(""), 0);
+    assert_eq!(
+        ask(&mut bare, "CAPI,BOARDA,CAPS?", 0),
+        "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|CAPI,BOARDA,CAPS,END"
+    );
+    // A board without servos or commands doesn't answer for them.
+    assert_eq!(
+        ask(&mut bare, "CAPI,BOARDA,SERVO,LIST?", 0),
+        "CAPI,BOARDA,SERVO,ERR,LIST?,-,unknown"
+    );
+    assert_eq!(
+        ask(&mut bare, "CAPI,BOARDA,CMD,LIST?", 0),
+        "CAPI,BOARDA,CMD,ERR,LIST?,-,unknown"
+    );
+    assert_eq!(
+        ask(&mut bare, "CAPI,BOARDA,LASER,FIRE", 0),
+        "CAPI,BOARDA,LASER,ERR,FIRE,-,unknown"
+    );
+    assert_eq!(
+        ask(&mut bare, "CAPI,BOARDA,SERVO,HOME", 0),
+        "CAPI,BOARDA,SERVO,ERR,HOME,-,unknown"
+    );
+}
+
+#[test]
+fn command_prefixes() {
+    // Only the first MAX_PREFIXES are reported.
+    let prefixes = ["DM:", ":", "*", "@", "$", "#AP", "1", "2", "3"];
+    let mut board = Board::new(
+        BoardDescription {
+            command_prefixes: &prefixes,
+            ..description("")
+        },
+        0,
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CAPS?", 0),
+        "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|\
+         CAPI,BOARDA,CAPS,PREFIX,DM:|CAPI,BOARDA,CAPS,PREFIX,:|CAPI,BOARDA,CAPS,PREFIX,*|\
+         CAPI,BOARDA,CAPS,PREFIX,@|CAPI,BOARDA,CAPS,PREFIX,$|CAPI,BOARDA,CAPS,PREFIX,#AP|\
+         CAPI,BOARDA,CAPS,PREFIX,1|CAPI,BOARDA,CAPS,PREFIX,2|CAPI,BOARDA,CAPS,END"
+    );
+    // One that breaks the rules is sent as nothing; the rest still go.
+    let mut bad = Board::new(
+        BoardDescription {
+            command_prefixes: &["BD:", "TOOLONGXX"],
+            ..description("")
+        },
+        0,
+    );
+    assert_eq!(
+        ask(&mut bad, "CAPI,BOARDA,CAPS?", 0),
+        "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|\
+         CAPI,BOARDA,CAPS,PREFIX,BD:|-|CAPI,BOARDA,CAPS,END"
+    );
+}
+
+#[test]
+fn list_servos() {
+    let mut board = Board::new(description(""), 0).with_servos(FakeServos::new());
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,LIST?", 0),
+        "CAPI,BOARDA,SERVO,REC,0,M0,Body,0,P,1000,2000,500,,idle,Panel 1|\
+         CAPI,BOARDA,SERVO,REC,1,M1,Body,0,M,1500,1500,500,,idle,Holo|\
+         CAPI,BOARDA,SERVO,REC,2,M2,Body,0,,2100,900,500,,idle,Arm|\
+         CAPI,BOARDA,SERVO,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,LIST?,2", 0),
+        "CAPI,BOARDA,SERVO,REC,2,M2,Body,0,,2100,900,500,,idle,Arm|CAPI,BOARDA,SERVO,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,LIST?,3", 0),
+        "CAPI,BOARDA,SERVO,ERR,LIST?,3,index"
+    );
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,SERVO,LIST?,3", 1), "-");
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,SERVO,LIST?", 5), "-");
+}
+
+#[test]
+fn list_commands() {
+    let mut board = Board::new(description(""), 0).with_commands(FakeCommands);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CMD,LIST?", 0),
+        "CAPI,BOARDA,CMD,REC,0,,:OP01|CAPI,BOARDA,CMD,DESC,0,Open panel 1|\
+         CAPI,BOARDA,CMD,REC,1,2500,:SE01|\
+         CAPI,BOARDA,CMD,REC,2,,@1T5|CAPI,BOARDA,CMD,DESC,2,Scream, then stop|\
+         CAPI,BOARDA,CMD,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CMD,LIST?,2", 0),
+        "CAPI,BOARDA,CMD,REC,2,,@1T5|CAPI,BOARDA,CMD,DESC,2,Scream, then stop|CAPI,BOARDA,CMD,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CMD,LIST?,1", 0),
+        "CAPI,BOARDA,CMD,REC,1,2500,:SE01|CAPI,BOARDA,CMD,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CMD,LIST?,9", 0),
+        "CAPI,BOARDA,CMD,ERR,LIST?,9,index"
+    );
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,CMD,LIST?,9", 1), "-");
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,CMD,LIST?", 6), "-");
+}
+
+#[test]
+fn writes() {
+    let mut board = Board::new(description(""), 65535).with_servos(FakeServos::new());
+    let fake = |board: &Board<'_, FakeServos>| board.servos().unwrap().last_call.clone();
+
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,SET,0,LABEL,Door", 0),
+        "CAPI,BOARDA,SERVO,OK,SET,0"
+    );
+    assert_eq!(fake(&board), "set 0 LABEL");
+    assert_eq!(board.servos().unwrap().servos[0].label, "Door");
+    // SET changes config_rev, which wraps, and sets dirty; SAVE clears dirty.
+    assert_eq!(board.config_rev(), 0);
+    assert!(board.dirty());
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,SAVE", 0),
+        "CAPI,BOARDA,SERVO,OK,SAVE,-"
+    );
+    assert!(!board.dirty());
+    assert_eq!(board.config_rev(), 0);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,RESET,*", 0),
+        "CAPI,BOARDA,SERVO,OK,RESET,-"
+    );
+    assert_eq!(fake(&board), "reset *");
+    assert_eq!(board.config_rev(), 1);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,RELAX,2", 0),
+        "CAPI,BOARDA,SERVO,OK,RELAX,2"
+    );
+    assert_eq!(fake(&board), "relax 2");
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,HOME", 0),
+        "CAPI,BOARDA,SERVO,OK,HOME,-"
+    );
+    assert_eq!(fake(&board), "home");
+    assert_eq!(board.config_rev(), 1); // MOVE, HOME and RELAX change no setting
+
+    // A write runs only at line 0, so a later page never repeats it.
+    let calls = board.servos().unwrap().calls;
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,SERVO,HOME", 1), "-");
+    assert_eq!(board.servos().unwrap().calls, calls);
+
+    // Checks the board makes before calling the handler.
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,SET,3,OPEN,1", 0),
+        "CAPI,BOARDA,SERVO,ERR,SET,3,index"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,1,50%", 0),
+        "CAPI,BOARDA,SERVO,ERR,MOVE,1,managed"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,SET,1,SPEED,5", 0),
+        "CAPI,BOARDA,SERVO,ERR,SET,1,managed"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,RELAX,5", 0),
+        "CAPI,BOARDA,SERVO,ERR,RELAX,5,index"
+    );
+    assert_eq!(board.servos().unwrap().calls, calls);
+    // A malformed request: ERR at line 0, nothing after.
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,0,101%", 0),
+        "CAPI,BOARDA,SERVO,ERR,MOVE,0,range"
+    );
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,0,101%", 1), "-");
+
+    // The handler's own refusal.
+    board.servos_mut().unwrap().next_result = Err(ErrorReason::Readonly);
+    let rev = board.config_rev();
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,SET,0,GROUP,Head", 0),
+        "CAPI,BOARDA,SERVO,ERR,SET,0,readonly"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,RESET,0", 0),
+        "CAPI,BOARDA,SERVO,ERR,RESET,0,readonly"
+    );
+    assert_eq!(board.config_rev(), rev);
+    board.servos_mut().unwrap().next_result = Err(ErrorReason::Storage);
+    board.settings_changed();
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,SAVE", 0),
+        "CAPI,BOARDA,SERVO,ERR,SAVE,-,storage"
+    );
+    assert!(board.dirty());
+}
+
+#[test]
+fn moves() {
+    let mut board = Board::new(description(""), 0).with_servos(FakeServos::new());
+    let last = |board: &Board<'_, FakeServos>| board.servos().unwrap().last_move.unwrap();
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,0,25%,300", 0),
+        "CAPI,BOARDA,SERVO,OK,MOVE,0"
+    );
+    assert_eq!(
+        last(&board),
+        ServoMove {
+            us: 1250,
+            percent: Some(25),
+            ms: Some(300)
+        }
+    );
+    // Servo 2 is mounted the other way round: closed 2100, open 900.
+    ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,2,100%", 0);
+    assert_eq!(last(&board).us, 900);
+    ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,2,0%", 0);
+    assert_eq!(last(&board).us, 2100);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,2,900", 0),
+        "CAPI,BOARDA,SERVO,OK,MOVE,2"
+    );
+    assert_eq!(last(&board).percent, None);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,2,899", 0),
+        "CAPI,BOARDA,SERVO,ERR,MOVE,2,range"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,2,2101", 0),
+        "CAPI,BOARDA,SERVO,ERR,MOVE,2,range"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,2,2100", 0),
+        "CAPI,BOARDA,SERVO,OK,MOVE,2"
+    );
+    // The board's own stop holds motion: MOVE and HOME are refused, RELAX still works.
+    board.servos_mut().unwrap().next_result = Err(ErrorReason::Stopped);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,2,50%", 0),
+        "CAPI,BOARDA,SERVO,ERR,MOVE,2,stopped"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,HOME", 0),
+        "CAPI,BOARDA,SERVO,ERR,HOME,-,stopped"
+    );
+    board.servos_mut().unwrap().next_result = Ok(());
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,RELAX,*", 0),
+        "CAPI,BOARDA,SERVO,OK,RELAX,-"
+    );
+}
+
+#[test]
+fn servo_math() {
+    let servos = FakeServos::new();
+    let mut servo = servos.servo_record(2);
+    assert_eq!((servo.closed_us, servo.open_us), (2100, 900));
+    assert_eq!(percent_to_us(&servo, 0), 2100);
+    assert_eq!(percent_to_us(&servo, 50), 1500);
+    assert_eq!(percent_to_us(&servo, 51), 1488); // 2100 - 612
+    assert_eq!(percent_to_us(&servo, 100), 900);
+    servo.closed_us = 1000;
+    servo.open_us = 1003;
+    assert_eq!(percent_to_us(&servo, 50), 1002); // 1.5 rounds up
+    // |Δus| / |open - closed| × speed_ms
+    servo.open_us = 2000;
+    assert_eq!(move_duration_ms(&servo, 1500, 1250, 1000), 250);
+    assert_eq!(move_duration_ms(&servo, 1000, 2000, 1000), 1000);
+    assert_eq!(move_duration_ms(&servo, 0, 65535, 65535), 65535);
+    servo.open_us = 1000;
+    assert_eq!(move_duration_ms(&servo, 1000, 2000, 1000), 0);
+}
+
+#[test]
+fn unwritable_line() {
+    // A handler that gives a field over its limit: that line is sent as nothing.
+    let mut servos = FakeServos::new();
+    servos.servos[0].label = "Label=bad".into();
+    let mut board = Board::new(description(""), 0).with_servos(servos);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,LIST?,0", 0),
+        "-|CAPI,BOARDA,SERVO,END"
+    );
+}
+
+#[test]
+fn exchange_form() {
+    // On CAN an empty line ends the reply, so `more` goes with a line only.
+    let mut servos = FakeServos::new();
+    servos.servos[0].label = "Label=bad".into();
+    let mut board = Board::new(description(""), 0).with_servos(&mut servos);
+    let mut out = [0u8; MAX_REPLY_LENGTH];
+    assert_eq!(
+        board.answer_exchange(b"CAPI,BOARDA,SERVO,LIST?,0", 0, &mut out),
+        (0, false)
+    );
+    let (length, more) = board.answer_exchange(b"CAPI,BOARDA,SERVO,LIST?,0", 1, &mut out);
+    assert!(length > 0 && !more);
+    // A borrowed handler works too, and the board can hand it back.
+    assert_eq!(board.servos().unwrap().servo_count(), 3);
+    assert!(board.commands().is_none());
+    assert!(board.commands_mut().is_none());
+    assert_eq!(board.description().id, "BOARDA");
+
+    // Every write goes through a borrowed handler as through an owned one.
+    let mut servos = FakeServos::new();
+    let commands = FakeCommands;
+    let mut board = Board::new(description(""), 0)
+        .with_servos(&mut servos)
+        .with_commands(&commands);
+    for (request, call) in [
+        ("CAPI,BOARDA,SERVO,SET,0,OPEN,1900", "set 0 OPEN"),
+        ("CAPI,BOARDA,SERVO,MOVE,0,1500", "move 0 1500"),
+        ("CAPI,BOARDA,SERVO,HOME", "home"),
+        ("CAPI,BOARDA,SERVO,RELAX,0", "relax 0"),
+        ("CAPI,BOARDA,SERVO,RESET,0", "reset 0"),
+        ("CAPI,BOARDA,SERVO,SAVE", "save"),
+    ] {
+        assert!(ask(&mut board, request, 0).contains(",OK,"), "{request}");
+        assert_eq!(board.servos().unwrap().last_call, call);
+    }
+    assert!(ask(&mut board, "CAPI,BOARDA,CMD,LIST?,1", 0).starts_with("CAPI,BOARDA,CMD,REC,1,2500,:SE01"));
+}
