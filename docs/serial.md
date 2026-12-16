@@ -1,7 +1,7 @@
-# Serial encoding (protocol 1)
+# Line encoding (protocol 1)
 
-How the [data model](model.md) travels as text lines on a serial link, a WCB serial bridge or a
-WCB mesh unicast. The test vectors in [`vectors/serial.jsonl`](../vectors/serial.jsonl) are part
+How the [data model](model.md) travels as text lines on a serial link, a WCB serial bridge, a WCB
+mesh unicast or, inside one service, on CAN ([below](#can)). The test vectors in [`vectors/serial.jsonl`](../vectors/serial.jsonl) are part
 of this spec: every implementation must pass them.
 
 ## Lines
@@ -10,8 +10,8 @@ of this spec: every implementation must pass them.
 - **Request terminator:** a line a client sends ends with `\r` or `\n`. Boards accept either, and
   ignore an empty line, so `\r\n` works too.
 - **Reply terminator:** a line a board sends ends with `\n`, or `\r\n`. Clients accept both.
-- **Lengths:** not counting the terminator, a request is at most **63** characters and a reply at
-  most **179**.
+- **Lengths:** not counting the terminator, and counting the [checksum](#checksum), a request is
+  at most **63** characters and a reply at most **179**.
   - 63 fits the 64-byte line buffers common in droid firmware, such as Marcduino-style readers.
   - 179 fits one WCB (ESP-NOW) mesh payload, so a reply can cross a mesh unchanged.
   - Every field limit in the model is set so the longest possible line fits.
@@ -21,6 +21,31 @@ of this spec: every implementation must pass them.
   `legacy_mask`, which is uppercase hex without `0x`.
 - **Unknown lines:** any line that doesn't start with `CAPI,` is not part of this protocol, and both
   sides ignore it. Boards print status text on the same port, and other commands share the link.
+
+## Checksum
+
+```
+<line>*HH
+```
+
+- `HH` is the CRC-8/SMBUS of everything before the `*`, as two uppercase hex digits: polynomial
+  0x07, initial value 0, no reflection, no final XOR. The CRC of `123456789` is `F4`.
+- **Where it is:** a line carries a checksum when its third-from-last character is `*`. The
+  checksum is then the line's last 3 characters.
+- **Replies always carry one.** A client drops a reply line whose checksum is missing or wrong,
+  as if the line were lost.
+- **Requests may carry one.** A board checks it when present, and ignores a request whose checksum
+  is wrong, including one with lowercase hex. A controller always sends one. A person typing into
+  a serial monitor can leave it off.
+- **No `*` in request fields:** in a request, `*` appears only as a whole field (the board `*` or
+  the index `*`) or as the start of the checksum. No request text field may contain it, so a
+  request's checksum is never ambiguous.
+- **Free text in replies may contain `*`:** a reply's checksum is always its last 3 characters,
+  wherever else a `*` appears.
+- **Counted in the limits:** the 63 and 179 characters include the checksum.
+- **On CAN** the same lines carry the same checksum, so one handler serves both links.
+- `scripts/capi_checksum.py` appends a checksum to each line piped into it.
+- The examples below show every line with its checksum. Field descriptions leave it out.
 
 ## Envelope
 
@@ -43,6 +68,7 @@ capability.
 - A board ignores a request addressed to another board id.
 - A board ignores a request longer than 63 characters. It can't be sure what the request said, so
   it doesn't answer.
+- A board ignores a request whose checksum is wrong, for the same reason.
 - A board ignores a request to `*` other than the roll call.
 - A board answers every request addressed to it, and the roll call, with the reply lines below.
 - A board answers a capability or verb it doesn't support with `ERR` and the reason `unknown`.
@@ -62,8 +88,8 @@ capability.
   board's latest `HERE`. Only `WHO?` goes out on every port.
   - Copies of a request on two paths can arrive out of order: a slow serial bridge can deliver a
     copy hundreds of ms late.
-  - A late copy of an older write then undoes a newer one. For example, a late `MOVE,0,Open`
-    lands after `MOVE,0,Closed`.
+  - A late copy of an older write then undoes a newer one. For example, a late `MOVE,0,100%`
+    lands after `MOVE,0,0%`.
 - A client gives up after 500 ms with no line from that board, and marks the board "not
   reporting".
 - A board that never answers, such as one on a one-way wire, is "not reporting". The client keeps
@@ -72,6 +98,8 @@ capability.
 **Replies:**
 - After a board sends the first line of a reply, it keeps the rest coming. Each line follows the
   one before within 500 ms.
+- A client drops a reply line without a valid checksum. If that leaves a request unfinished, the
+  request times out like any other.
 
 **A request that arrives twice:**
 - A client sends each request on one path, but a bridge may still forward it onto several paths to
@@ -124,7 +152,8 @@ CAPI,<board>,<CAP>,DESC,[<n>,]<text>
 - A DESC line carries free text, which may contain commas.
 - The text is everything after the field before it, up to the end of the line.
 - A DESC line can't take new fields.
-- There's no escaping. The text can't contain a line break, and is at most 128 characters.
+- There's no escaping. The text can't contain a line break, and is at most 128 characters. It may
+  contain `*`, since the checksum is always the line's last 3 characters.
 
 ## Roll call
 
@@ -156,7 +185,7 @@ CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
 - A `WHO?` to `*` without a valid nonce is ignored. One to the board's own id without a valid
   nonce gets `CAPI,<board>,CAPS,ERR,WHO?,-,syntax`.
 
-**Clients:**
+**Clients** (on CAN, discovery works differently: see [CAN](#can)):
 - A client runs at least two rounds. In each round it sends `WHO?` on every port with one nonce,
   and listens for 750 ms: the 250 ms window plus the 500 ms reply timeout.
 - It ignores a `HERE` line whose nonce isn't the current round's.
@@ -174,9 +203,9 @@ CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
 
 **Example:**
 ```
-> CAPI,*,WHO?,7
-< CAPI,BOARDB,CAPS,HERE,7,1,Board B
-< CAPI,BOARDA,CAPS,HERE,7,1,Board A
+> CAPI,*,WHO?,7*62
+< CAPI,BOARDB,CAPS,HERE,7,1,Board B*CB
+< CAPI,BOARDA,CAPS,HERE,7,1,Board A*0E
 ```
 
 ## Discovery
@@ -198,13 +227,13 @@ CAPI,<board>,CAPS,END
 
 **Example:**
 ```
-> CAPI,BOARDA,CAPS?
-< CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,0,Board A
-< CAPI,BOARDA,CAPS,DESC,Panels and arms, on a Maestro.
-< CAPI,BOARDA,CAPS,CAP,SERVO,1,19
-< CAPI,BOARDA,CAPS,CAP,CMD,1,24
-< CAPI,BOARDA,CAPS,CAP,OTA,1
-< CAPI,BOARDA,CAPS,END
+> CAPI,BOARDA,CAPS?*EF
+< CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,0,Board A*33
+< CAPI,BOARDA,CAPS,DESC,Panels and arms, on a Maestro.*39
+< CAPI,BOARDA,CAPS,CAP,SERVO,1,19*F2
+< CAPI,BOARDA,CAPS,CAP,CMD,1,24*2E
+< CAPI,BOARDA,CAPS,CAP,OTA,1*CC
+< CAPI,BOARDA,CAPS,END*C4
 ```
 
 ## SERVO (version 1)
@@ -213,49 +242,47 @@ CAPI,<board>,CAPS,END
 
 | Request | Reply |
 |---|---|
-| `CAPI,<b>,SERVO,LIST?` | Every servo, each one's REC line followed by its POS lines, then `END` |
-| `CAPI,<b>,SERVO,LIST?,<n>` | Servo `n`'s REC and POS lines, then `END`. Use this to re-read one servo, since a full list of 19 servos takes about 2 s at 9600 baud |
-| `CAPI,<b>,SERVO,SET,<n>,MIN,<us>` | `OK` or `ERR` |
-| `CAPI,<b>,SERVO,SET,<n>,MAX,<us>` | |
+| `CAPI,<b>,SERVO,LIST?` | A REC line for every servo, then `END` |
+| `CAPI,<b>,SERVO,LIST?,<n>` | Servo `n`'s REC line, then `END`. Use this to re-read one servo, since a full list of 19 servos takes about 1.5 s at 9600 baud |
+| `CAPI,<b>,SERVO,SET,<n>,CLOSED,<us>` | `OK` or `ERR` |
+| `CAPI,<b>,SERVO,SET,<n>,OPEN,<us>` | |
+| `CAPI,<b>,SERVO,SET,<n>,SPEED,<ms>` | |
 | `CAPI,<b>,SERVO,SET,<n>,ACCEL,<accel or empty>` | Empty means the board's default |
-| `CAPI,<b>,SERVO,SET,<n>,POS,<name>,<us>[,<ms>]` | Without `ms`, an existing position keeps its speed, and a new one gets the board's default |
-| `CAPI,<b>,SERVO,SET,<n>,DELPOS,<name>` | |
 | `CAPI,<b>,SERVO,SET,<n>,LABEL,<label>` | Optional (`readonly`) |
 | `CAPI,<b>,SERVO,SET,<n>,GROUP,<group>` | Optional (`readonly`) |
 | `CAPI,<b>,SERVO,SAVE` | `OK,SAVE,-`, or `ERR,SAVE,-,storage` |
 | `CAPI,<b>,SERVO,RESET,<n or *>` | |
-| `CAPI,<b>,SERVO,MOVE,<n>,<target>[,<ms>]` | The target is a position name, a whole number of µs, or `NN%` (0–100) |
+| `CAPI,<b>,SERVO,MOVE,<n>,<target>[,<ms>]` | The target is a whole number of µs, or `NN%` (0–100). `ms` overrides `speed_ms` for this move |
 | `CAPI,<b>,SERVO,HOME` | `OK,HOME,-` |
 | `CAPI,<b>,SERVO,RELAX,<n or *>` | |
 
 For `SET`, the reply's verb is `SET` and its index is `n`.
 
-**Telling a MOVE target apart:**
-- It ends in `%`: a percentage.
-- It is all digits: µs.
-- Anything else: a position name. A position can't be named with digits only.
+**A MOVE target:**
+- It ends in `%`: a percentage, 0–100. Anything above 100 gets `range`.
+- It is all digits: µs. A value outside `closed_us` and `open_us` gets `range`.
+- Anything else gets `syntax`.
 
 ### Records
 
 ```
-CAPI,<b>,SERVO,REC,<n>,<channel>,<group>,<legacy_mask>,<flags>,<min_us>,<max_us>,<accel>,<state>,<label>
-CAPI,<b>,SERVO,POS,<n>,<name>,<us>,<ms>
+CAPI,<b>,SERVO,REC,<n>,<channel>,<group>,<legacy_mask>,<flags>,<closed_us>,<open_us>,<speed_ms>,<accel>,<state>,<label>
 ```
 
 - `flags` is its letters run together (`MP`), or empty.
 - `accel` is empty when absent.
-- Positions go on their own lines because six of them would push a REC line past 179 characters.
 
 **Example:**
 ```
-> CAPI,BOARDB,SERVO,LIST?,0
-< CAPI,BOARDB,SERVO,REC,0,D2,Head/Panels,0,P,1100,2000,,held,Panel 1
-< CAPI,BOARDB,SERVO,POS,0,Closed,1100,500
-< CAPI,BOARDB,SERVO,POS,0,Open,2000,500
-< CAPI,BOARDB,SERVO,POS,0,TinyOpen,1800,500
-< CAPI,BOARDB,SERVO,END
-> CAPI,BOARDB,SERVO,SET,0,LABEL,Panel One
-< CAPI,BOARDB,SERVO,ERR,SET,0,readonly
+> CAPI,BOARDB,SERVO,LIST?,0*B7
+< CAPI,BOARDB,SERVO,REC,0,D2,Head/Panels,0,P,1100,2000,500,,held,Panel 1*D8
+< CAPI,BOARDB,SERVO,END*C2
+> CAPI,BOARDB,SERVO,MOVE,0,50%*3B
+< CAPI,BOARDB,SERVO,OK,MOVE,0*EA
+> CAPI,BOARDB,SERVO,SET,0,OPEN,1950*78
+< CAPI,BOARDB,SERVO,OK,SET,0*49
+> CAPI,BOARDB,SERVO,SET,0,LABEL,Panel One*45
+< CAPI,BOARDB,SERVO,ERR,SET,0,readonly*87
 ```
 
 ## CMD (version 1)
@@ -272,19 +299,61 @@ CAPI,<b>,CMD,DESC,<n>,<description>
 
 ## Worst-case lengths
 
-With every field at its limit and the longest board id (6 characters):
+With every field at its limit, the longest board id (6 characters) and the checksum:
 
 | Line | Length | Limit |
 |---|---|---|
-| `SERVO,SET,<n>,GROUP` request | 62 | 63 |
-| `SERVO,SET,<n>,POS` request | 50 | 63 |
-| `CAPS,HERE` reply, 4-character nonce | 55 | 179 |
-| `CAPS,HDR` reply | 81 | 179 |
-| `SERVO,REC` reply, with all 26 flag letters | 147 | 179 |
-| `CMD,REC` reply | 93 | 179 |
-| `DESC` reply with `n` | 153 | 179 |
+| `SERVO,SET,<n>,GROUP` request | 63 | 63 |
+| `SERVO,SET,<n>,LABEL` request | 59 | 63 |
+| `SERVO,MOVE` request, with `ms` | 41 | 63 |
+| `CAPS,HERE` reply, 4-character nonce | 58 | 179 |
+| `CAPS,HDR` reply | 84 | 179 |
+| `SERVO,REC` reply, with all 26 flag letters | 154 | 179 |
+| `CMD,REC` reply | 96 | 179 |
+| `DESC` reply with `n` | 156 | 179 |
 
 The C++ implementation's tests check each of these against the limit.
+
+## CAN
+
+On CAN, the same lines travel inside one PunderCAN service, so a board runs one handler for serial
+and CAN. PunderCAN owns every PunderWorks DSDL type and ID: the service gets an ID from a new
+`punderworks.capi` block there, and this repo doesn't assign it.
+
+```
+# punderworks.capi.Exchange
+uint8[<=63] line     # a request line, checksum included
+uint8 index          # which line of the reply to return
+---
+uint8[<=179] line    # one reply line, checksum included, or empty
+bool more            # true if the reply has a line after this one
+```
+
+- **Addressing:** a request goes to one node by node ID. The line still carries the board's CAPI
+  id, and a board applies the same rules to it as on serial.
+- **Discovery:**
+  - The client starts from PunderCAN's node table (NodeStatus and GetNodeInfo), then sends
+    `CAPI,*,WHO?,<nonce>` to each node directly.
+  - A board answers at once. There is no random delay, and one round is enough.
+  - A node without the service never answers, and the client shows it as "not reporting".
+- **Paging:**
+  - A reply of several lines is read one line per call: index 0, then 1, 2 and on, until `more`
+    is false.
+  - Index 0 carries out the request. For a later index, the board rebuilds that line of the reply
+    on demand, so it keeps no state between calls.
+  - Lines are built when asked for, so a `state` read on page 3 is the state at that moment.
+- **Writes run once:**
+  - A write (SET, SAVE, RESET, MOVE, HOME, RELAX) always has a one-line reply, so a client never
+    asks for it at a later index.
+  - A board carries out a write only at index 0, and answers a write at any other index with an
+    empty line, without carrying it out.
+  - A client never re-sends a write, on CAN or serial.
+- **No reply:** where serial would send nothing (a request the board ignores, or an index past the
+  end), the board answers with an empty `line` and `more` false. The client treats an empty
+  `line` as silence.
+- **Timeouts:** a service call that gets no response counts as 500 ms of silence on serial.
+- **Bridged boards:** a board behind a CAN-to-serial bridge stays serial. It speaks the serial
+  lines, and the bridge carries them in its own wrapper, still to be defined.
 
 ## Test vectors
 
@@ -293,11 +362,13 @@ The C++ implementation's tests check each of these against the limit.
 | Key | Meaning |
 |---|---|
 | `dir` | `request` (client to board) or `reply` (board to client) |
-| `line` | The line, without its terminator |
-| `expect` | What it parses to, in the model's field names. `null` marks an optional field left empty. A MOVE `target` is `{"name": ...}`, `{"us": ...}` or `{"percent": ...}`. An `n` of `*` is the string `"*"` |
+| `line` | The line, without its terminator. A line that should be accepted carries a valid checksum, except the requests that show a board accepting one without |
+| `expect` | What it parses to, in the model's field names. `null` marks an optional field left empty. A MOVE `target` is `{"us": ...}` or `{"percent": ...}`. An `n` of `*` is the string `"*"` |
 | `error` | The request is addressed to the board but can't be carried out. The board answers with `ERR`, and the expected `verb`, `n` (`null` for `-`) and `reason` are given |
 | `ignore` | The receiver must ignore the line and send nothing |
 
 - **Requests** are read by a board whose id is `BOARDA`, and which supports `SERVO` and `CMD`.
 - **Replies** are read by a client.
 - **Implementations:** any of them, in any language, runs every case.
+- `scripts/check_vectors.py` checks the file itself: that every case is well formed, that every
+  accepted line fits its limit, and that its checksum is right. CI runs it.

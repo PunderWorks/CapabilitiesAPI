@@ -5,16 +5,15 @@ says nothing about bytes. An encoding maps it onto a link:
 
 | Encoding | Status | Where |
 |---|---|---|
-| Serial text lines (`CAPI,...`) | v1, this repo | [serial.md](serial.md) |
-| CAN (DroneCAN) | Later | DSDL types in [PunderCAN](https://github.com/PunderWorks/PunderCAN), which owns every PunderWorks DSDL type and ID. This repo will map the model onto them. |
+| Serial text lines (`CAPI,...`) | v1 | [serial.md](serial.md) |
+| CAN (DroneCAN) | v1 | The same lines, carried by the PunderCAN service `punderworks.capi.Exchange`. See [serial.md](serial.md#can) |
 
-A board behind a CAN-to-serial bridge can also carry the serial lines unchanged, as text. The
-model allows both, and which one to use is an open question ([design.md](design.md#open-questions)).
+A board behind a CAN-to-serial bridge speaks the serial lines. The bridge carries them in its own
+wrapper, which is still to be defined.
 
 This is a generic API. Nothing here assumes a particular droid, board, client or wiring: any
 board can report its capabilities, and any controller can be the client.
-[boards.md](boards.md) has the requirements every board meets, and one droid's setup as an
-example.
+[boards.md](boards.md) has the requirements every board, bridge and client meets.
 
 Field names here (`snake_case`) are the names every implementation and the test vectors use.
 
@@ -25,8 +24,8 @@ Field names here (`snake_case`) are the names every implementation and the test 
 - **Capability version:** one integer per capability, reported in discovery.
 - A version goes up only for a breaking change, one an existing reader would misread.
 - A compatible change appends fields to the end of a record, or adds a record kind, a verb, an
-  error reason or a flag letter. Readers ignore what they don't know, so an older reader still
-  uses the parts it understands.
+  error reason, a state or a flag letter. Readers ignore what they don't know, so an older reader
+  still uses the parts it understands.
 - A reader skips a capability whose version it doesn't support. It treats a board whose protocol
   version it doesn't support as "not reporting".
 
@@ -41,9 +40,9 @@ Discovery returns one board description.
 | `board_type` | text | 1–16 chars | The MCU or module, e.g. `ESP32-C3`, `ATmega328P` |
 | `firmware` | text | 1–12 chars | The board firmware's version, e.g. `2.0.0` |
 | `dirty` | bool | | True while settings have been changed with SET but not saved |
-| `name` | text | 1–24 chars | A name for people, e.g. `Body Controller` |
+| `name` | text | 1–24 chars | A name for people, e.g. `Board A` |
 | `description` | free text | 0–128 chars | What the board does. Optional |
-| `capabilities` | list of capability | at most 16 | What the board supports |
+| `capabilities` | list of capability | no protocol limit | What the board supports. A client keeps as many as it has room for |
 
 ### Board id
 
@@ -70,8 +69,9 @@ Each **capability** entry:
 |---|---|---|---|
 | `SERVO` | 1 | servos | Lists servos and lets a client move and configure them. [Below](#servo). |
 | `CMD` | 1 | commands | Lists the serial commands the board accepts. [Below](#cmd). |
-| `OTA` | 1 | none | The board can take a firmware update. How is not specified in v1. |
-| `WIFIAP` | 1 | none | The board can run a Wi-Fi access point. |
+| `OTA` | 1 | none | Flag: the board can be updated over Wi-Fi, in its own way. How is not specified |
+| `CANFW` | 1 | none | Flag: the board takes firmware over CAN, so a client can flash it over the bus |
+| `WIFIAP` | 1 | none | Flag: the board can run a Wi-Fi access point |
 
 A new capability gets a row here in the PR that adds it.
 
@@ -85,75 +85,76 @@ Index `n` is 0-based and stable: the board's list order, which doesn't change at
 |---|---|---|---|
 | `n` | integer | 0–254 | Index |
 | `channel` | text | 1–6 chars, `A-Za-z0-9` | The hardware channel, for people only: `M0` Maestro channel 0, `P13` PCA9685 channel 13, `D9` Arduino pin 9 |
-| `group` | path | 0–30 chars, `A-Za-z0-9 _-` and `/` between parts | Where it is, e.g. `Head/Panels`, `Body/Doors` |
+| `group` | path | 0–28 chars, `A-Za-z0-9 _-` and `/` between parts | Where it is, e.g. `Head/Panels`, `Body/Doors` |
 | `legacy_mask` | integer | 0–FFFFFFFF, written in hex | Board-specific bits that map the servo onto the board's older commands (for example, the group bits behind a Marcduino `:OPnn`). 0 if none |
 | `flags` | set of letters | `A-Z`, each at most once | See below |
-| `min_us` | integer | 0–65535 | Lowest pulse width, µs |
-| `max_us` | integer | 0–65535, ≥ `min_us` | Highest pulse width, µs |
+| `closed_us` | integer | 0–65535 | The calibrated closed end, µs. It is 0 %, and a travel limit |
+| `open_us` | integer | 0–65535 | The calibrated open end, µs. It is 100 %, and a travel limit. It may be lower than `closed_us` |
+| `speed_ms` | integer | 0–65535 | The default speed: the time a full closed-to-open move takes. 0 means as fast as possible |
 | `accel` | integer, optional | 0–255 | Acceleration, on the Pololu Maestro's scale: 0 means unlimited, and 1–255 run from gentlest to steepest. A board with another driver converts it. Absent means the board's default, or the board has no acceleration control |
-| `state` | enum | `idle`, `moving`, `held` | `idle`: no pulse. `moving`: on its way to a target. `held`: pulse on, at its target |
-| `label` | text | 0–24 chars, not `,` `;` `=` `@` | A name for people |
-| `positions` | list of position | at most 6 | Named positions |
+| `state` | enum | `idle`, `moving`, `held`, `fault` | See below |
+| `label` | text | 0–24 chars, not `,` `;` `=` `@` `*` | A name for people |
 
 **Flags:**
-- `M` (managed): the board drives this servo itself (for example a holoprojector the board animates). It is listed, but MOVE,
-  SET and HOME don't touch it, and a request that would gets `managed`.
-- `P` (panel): the servo opens and closes a panel. A panel must have `Closed` and `Open`
-  positions.
+- `M` (managed): the board drives this servo itself (for example a holoprojector the board
+  animates). It is listed, but MOVE, SET and HOME don't touch it, and a request that would gets
+  `managed`.
+- `P` (panel): the servo opens and closes a panel.
 - Readers ignore flag letters they don't know.
 
-**Position:**
+**States:**
+- `idle`: no pulse.
+- `moving`: on its way to a target.
+- `held`: pulse on, at its target.
+- `fault`: the board knows the servo isn't following, for example after a driver error or a
+  brownout.
+- A reader treats a state it doesn't know as unknown.
 
-| Field | Type | Limits | Meaning |
-|---|---|---|---|
-| `name` | name | 1–8 chars, `A-Za-z0-9`, unique per servo | e.g. `Closed`, `Open`, `TinyOpen` |
-| `us` | integer | `min_us`–`max_us` | Pulse width, µs |
-| `ms` | integer | 0–65535 | Speed: the time a move across the whole `min_us`–`max_us` range would take. 0 means as fast as possible |
+**Calibration:**
+- Each servo has two calibrated ends, `closed_us` and `open_us`, and nothing moves past them.
+- 0 % is closed and 100 % is open. Closed can be the larger number, for a servo mounted the
+  other way round.
+- There are no named positions. A sequence stores percentages, so it survives recalibration and
+  works on another droid.
 
-**Speed:** a move runs at a constant rate, so it takes `|Δus| / (max_us − min_us) × ms`. Each
-board converts this to its own units. For example, a Maestro speed is
-`(max_us − min_us) × 1000 / ms / 25`.
+**Speed:** a move runs at a constant rate, so moving by Δus takes
+`|Δus| / |open_us − closed_us| × speed_ms`. Each board converts this to its own units. For
+example, a Maestro speed is `|open_us − closed_us| × 1000 / speed_ms / 25`.
 
 ### Operations
 
 | Operation | Effect |
 |---|---|
-| List | Every servo, or servo `n`, with its positions |
-| Set `min_us`, `max_us`, `accel` | Changes the live value |
-| Set position | Adds a named position or changes one, with its `us` and optional `ms` |
-| Delete position | Removes a named position. A panel can't lose `Closed` or `Open` (`name`) |
+| List | Every servo, or servo `n` |
+| Set `closed_us`, `open_us`, `speed_ms`, `accel` | Changes the live value |
 | Set `label`, `group` | Changes the live value. Optional: a board may refuse (`readonly`) |
 | Save | Writes every live setting to the board's storage, and clears `dirty` |
 | Reset `n` or all | Restores the firmware defaults, live. Sets `dirty` |
-| Move `n` to a target | The target is a position name, a pulse width in µs, or a percentage. A percentage runs from `Closed` (0 %) to `Open` (100 %), and needs both. An optional `ms` overrides the speed |
-| Home | Moves every servo that isn't managed to `Closed`. Servos without `Closed` stay where they are |
+| Move `n` to a target | The target is a pulse width in µs between the two ends, or a percentage from closed (0 %) to open (100 %). An optional `ms` overrides `speed_ms` for this move |
+| Home | Moves every servo that isn't managed to closed (0 %) |
 | Relax `n` or all | Stops the pulse. The state becomes `idle` |
 
 **Rules:**
 - SET changes only the live value, and Save writes it to storage. A client previews with Move and
   sends one Set when the user is done, never a Set on every slider step.
-- Any Set may be refused with `readonly`, for example a board with no room to store it.
-- A board may support only a fixed set of position names. Setting any other name gets `name`.
+- Any Set may be refused with `readonly`, for example on a board with no room to store it.
+- No move goes past `closed_us` or `open_us`. A µs target outside them gets `range`.
 - The newest command wins. A Move interrupts a sequence the board is running, and a board never
   answers "busy".
-- A Move to a named position goes through the board's normal panel path, with its open and closed
-  state and any lights. A Move to µs or a percentage only moves the servo.
+- For a panel (flag `P`), a Move to 0 % or 100 % runs the board's own close or open action, with
+  its lights and state. Any other Move only moves the servo.
 - A reported position is the last one commanded, never a reading from the servo.
-- The board's own sequences should use the named positions, so settings tuned from a client
-  apply everywhere.
 
 **Errors** (any operation, any capability):
 
 | Reason | Meaning |
 |---|---|
-| `unknown` | The capability or verb isn't supported |
+| `unknown` | The capability, verb or SET field isn't supported |
 | `syntax` | The request is malformed: a missing field, or a number that isn't one |
 | `index` | No such `n` |
 | `range` | A value is out of its limits, or a text field has a character it can't contain |
-| `name` | No such position, an invalid name, a name outside the board's fixed set, or deleting a panel's `Closed` or `Open` |
 | `managed` | The servo is managed by the board |
 | `readonly` | The board doesn't allow this to be changed |
-| `full` | No room for another position |
 | `storage` | Saving to storage failed |
 
 ## CMD
@@ -173,4 +174,5 @@ Operations: List every command, or command `n`.
 
 - Maestro subroutines.
 - Easing curves. A small enum may come later.
-- How an OTA update is done.
+- How an OTA update or a CAN firmware update is done.
+- Security or authentication on the link.

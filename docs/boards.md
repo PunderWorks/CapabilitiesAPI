@@ -12,9 +12,14 @@ boards, ids and wiring are documented in that droid's own repos, not here.
 - **Reply path:** it replies on the path a request arrived on.
 - **Line buffer:** it reads request lines of up to 63 characters plus a terminator, so its line
   buffer is at least 64 bytes.
+- **Checksum:** it ends every reply line with a checksum, and checks the checksum of a request
+  that carries one ([serial.md](serial.md#checksum)).
+- **On CAN:** it answers the PunderCAN service `punderworks.capi.Exchange` with the same lines
+  ([serial.md](serial.md#can)), and answers a roll call at once, without the random delay.
 - **What it ignores:**
   - lines that don't start with `CAPI,`;
   - `CAPI` lines addressed to another board id;
+  - requests over 63 characters, or with a wrong checksum;
   - `CAPI` lines on any path it can't reply on.
 - **Silent boards:** a board that can't reply at all, such as one on a one-way wire, still works.
   The client shows it as "not reporting".
@@ -35,6 +40,9 @@ boards, ids and wiring are documented in that droid's own repos, not here.
 - **Routing:** a serial bridge, a mesh such as WCB, or a CAN-to-serial bridge must carry `CAPI`
   lines both ways: requests from the client to the board, and replies from the board back to the
   client's port or node.
+- **Unchanged:** a bridge forwards a line as it is, checksum included.
+- **CAN-to-serial:** a board behind such a bridge stays serial. The bridge carries its lines in
+  a wrapper of its own, which is still to be defined.
 - **Whole lines:** a bridge must forward whole lines, so replies from different boards can
   interleave without damaging one another.
 - **One path to a board:** if a bridge would forward a request onto several paths that reach the
