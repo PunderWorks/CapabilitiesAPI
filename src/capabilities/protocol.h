@@ -63,6 +63,7 @@ enum class ErrorReason : uint8_t {
   kManaged,
   kReadonly,
   kStorage,
+  kStopped,
   kOther
 };
 

@@ -244,12 +244,14 @@ named! {
         Index = "index",
         /// A value out of its range.
         Range = "range",
-        /// The servo is managed by another controller.
+        /// The servo is managed by the board.
         Managed = "managed",
         /// The setting can't be changed.
         Readonly = "readonly",
         /// Storing failed.
         Storage = "storage",
+        /// The board's own stop or emergency stop is holding motion.
+        Stopped = "stopped",
     }
 }
 
@@ -284,6 +286,7 @@ mod tests {
         assert_eq!(Verb::from_name("who?"), None);
         assert_eq!(Capability::from_name("LASER"), None);
         assert_eq!(ErrorReason::from_name("storage"), Some(ErrorReason::Storage));
+        assert_eq!(ErrorReason::from_name("stopped"), Some(ErrorReason::Stopped));
         assert_eq!(ErrorReason::from_name("busy"), None);
     }
 

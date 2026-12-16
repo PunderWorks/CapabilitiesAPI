@@ -164,6 +164,10 @@ example, a Maestro speed is `|open_us − closed_us| × 1000 / speed_ms / 25`.
 - No move goes past `closed_us` or `open_us`. A µs target outside them gets `range`.
 - The newest command wins. A Move interrupts a sequence the board is running, and a board never
   answers "busy".
+- While the board's own stop or emergency stop holds motion, it refuses Move and Home with
+  `stopped`. The refusal lasts until the stop is released on the board, so a client reports it
+  rather than retrying. Relax and every Set still work. `stopped` is not `managed`: a managed
+  servo is never moved by a client, while a stopped one moves again once the stop is released.
 - For a panel (flag `P`), a Move to 0 % or 100 % runs the board's own close or open action, with
   its lights and state. Any other Move only moves the servo.
 - A reported position is the last one commanded, never a reading from the servo.
@@ -179,6 +183,7 @@ example, a Maestro speed is `|open_us − closed_us| × 1000 / speed_ms / 25`.
 | `managed` | The servo is managed by the board |
 | `readonly` | The board doesn't allow this to be changed |
 | `storage` | Saving to storage failed |
+| `stopped` | The board's own stop or emergency stop is holding motion |
 
 ## CMD
 

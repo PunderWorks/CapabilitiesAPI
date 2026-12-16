@@ -154,6 +154,15 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 - **The language-neutral definition is still the docs and the vectors.** Both implementations keep
   their own copies of the limits and names. The vectors catch a copy that drifts.
 
+### A `stopped` error reason
+
+- **Decision:** a board refuses Move and Home with `stopped` while its own stop or emergency stop
+  holds motion. Added after protocol 1's first release, as a compatible change.
+- **Why:** no reason fit. `readonly` says a setting can't change, and `managed` says the board
+  owns the servo for good, so a client would show the wrong cause. A stop is temporary, and
+  released on the board, so a client should report it rather than retry. Readers that predate it
+  keep an unknown reason's name, so a board can send it to any client.
+
 ### Pinging a known board, and spotting a reflash
 
 - **Decision:** a client that remembers its boards pings each with `CAPI,<board>,WHO?,<nonce>`

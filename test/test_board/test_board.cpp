@@ -260,6 +260,12 @@ void test_moves(void) {
   TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVE,2,range", ask(board, "CAPI,BOARDA,SERVO,MOVE,2,899"));
   TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVE,2,range", ask(board, "CAPI,BOARDA,SERVO,MOVE,2,2101"));
   TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,MOVE,2", ask(board, "CAPI,BOARDA,SERVO,MOVE,2,2100"));
+  // The board's own stop holds motion: MOVE and HOME are refused, RELAX still works.
+  fake.nextResult = Result::failure(ErrorReason::kStopped);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVE,2,stopped", ask(board, "CAPI,BOARDA,SERVO,MOVE,2,50%"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,HOME,-,stopped", ask(board, "CAPI,BOARDA,SERVO,HOME"));
+  fake.nextResult = Result::success();
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,RELAX,-", ask(board, "CAPI,BOARDA,SERVO,RELAX,*"));
 }
 
 void test_servo_math(void) {

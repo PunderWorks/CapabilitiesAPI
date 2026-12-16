@@ -144,6 +144,7 @@ void test_names(void) {
   TEST_ASSERT_EQUAL_STRING("", errorReasonName(ErrorReason::kOther));
   TEST_ASSERT_EQUAL(ErrorReason::kOther, errorReasonFromName(S("busy")));
   TEST_ASSERT_EQUAL(ErrorReason::kStorage, errorReasonFromName(S("storage")));
+  TEST_ASSERT_EQUAL(ErrorReason::kStopped, errorReasonFromName(S("stopped")));
 }
 
 void test_checksum(void) {

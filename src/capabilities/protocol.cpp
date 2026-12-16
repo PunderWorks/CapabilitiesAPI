@@ -11,7 +11,7 @@ const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP", "REC", "OK"
 const char* const kServoFieldNames[] = {"CLOSED", "OPEN", "SPEED", "ACCEL", "LABEL", "GROUP"};
 const char* const kServoStateNames[] = {"idle", "moving", "held", "fault"};
 const char* const kErrorReasonNames[] = {"unknown", "syntax",   "index",  "range",
-                                         "managed", "readonly", "storage"};
+                                         "managed", "readonly", "storage", "stopped"};
 
 template <size_t N>
 const char* nameAt(const char* const (&names)[N], uint8_t index) {
