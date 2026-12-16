@@ -69,9 +69,9 @@ jobs:
     name: Board Build (${{ matrix.board }})
     runs-on: ubuntu-latest
     env:
-      # The CAN examples (examples/can_*) build against PunderCAN, at the commit
-      # that added punderworks.capi.Exchange until PunderCAN v0.4.0 is tagged.
-      PUNDERCAN: https://github.com/PunderWorks/PunderCAN.git#b4eaec33fb39e5e0467b7109b3420ac4e3a59aba
+      # The CAN examples (examples/can_*) build against PunderCAN v0.4.0, the
+      # first release with punderworks.capi.Exchange.
+      PUNDERCAN: https://github.com/PunderWorks/PunderCAN.git#v0.4.0
     strategy:
       fail-fast: false
       matrix:
@@ -127,7 +127,9 @@ jobs:
 
       - name: Fail on library warnings
         run: |
-          if grep -E "warning:" build.log | grep -vE "/\.platformio/packages/"; then
+          # Compiler and linker warnings name their source ("<file>:...: warning:").
+          # A bare "warning:" line is git's, e.g. when it clones an annotated tag.
+          if grep -E ": warning:" build.log | grep -vE "/\.platformio/packages/"; then
             echo "::error::CapabilitiesAPI or the example compiles with warnings."
             exit 1
           fi
