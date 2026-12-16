@@ -1,0 +1,307 @@
+//! Protocol constants and the names that appear on the wire (`docs/model.md`,
+//! `docs/serial.md`).
+
+/// The protocol version this crate reads and writes.
+pub const PROTOCOL_VERSION: u8 = 1;
+
+/// The longest request line, checksum included, terminator not.
+pub const MAX_REQUEST_LENGTH: usize = 63;
+/// The longest reply line, checksum included, terminator not.
+pub const MAX_REPLY_LENGTH: usize = 179;
+/// The longest HERE line any board can send (`docs/serial.md`, worst-case
+/// lengths), so a board can hold one back for its roll-call delay.
+pub const MAX_HERE_LENGTH: usize = 108;
+
+/// Board id: 1-6 characters.
+pub const MAX_BOARD_ID_LENGTH: usize = 6;
+/// Roll-call nonce: 1-4 characters.
+pub const MAX_NONCE_LENGTH: usize = 4;
+/// Capability name: 1-8 characters.
+pub const MAX_CAPABILITY_NAME_LENGTH: usize = 8;
+/// Board name.
+pub const MAX_NAME_LENGTH: usize = 24;
+/// Board type.
+pub const MAX_BOARD_TYPE_LENGTH: usize = 16;
+/// Firmware version.
+pub const MAX_FIRMWARE_LENGTH: usize = 32;
+/// A DESC line's text.
+pub const MAX_DESCRIPTION_LENGTH: usize = 128;
+/// Servo channel.
+pub const MAX_CHANNEL_LENGTH: usize = 6;
+/// Servo group.
+pub const MAX_GROUP_LENGTH: usize = 28;
+/// Servo label.
+pub const MAX_LABEL_LENGTH: usize = 24;
+/// A CMD record's command.
+pub const MAX_COMMAND_LENGTH: usize = 63;
+/// The highest item index.
+pub const MAX_INDEX: u8 = 254;
+
+/// Defines an enum of wire names with `name()` and `from_name()`.
+macro_rules! named {
+    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal,)* }) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum $name {
+            $($(#[$vmeta])* $variant,)*
+        }
+
+        impl $name {
+            /// Every value, in wire order.
+            pub const ALL: &'static [$name] = &[$($name::$variant,)*];
+
+            /// The name on the wire.
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $($name::$variant => $text,)*
+                }
+            }
+
+            /// The value with this wire name.
+            #[must_use]
+            pub fn from_name(name: &str) -> Option<Self> {
+                match name {
+                    $($text => Some($name::$variant),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+named! {
+    /// The verb of a request.
+    Verb {
+        /// The roll call, or a ping of one board.
+        Who = "WHO?",
+        /// Discovery.
+        CapsQuery = "CAPS?",
+        /// List a capability's items.
+        List = "LIST?",
+        /// Change a servo setting.
+        Set = "SET",
+        /// Store the servo settings.
+        Save = "SAVE",
+        /// Restore servo settings to their defaults.
+        Reset = "RESET",
+        /// Move a servo.
+        Move = "MOVE",
+        /// Move every servo to its closed position.
+        Home = "HOME",
+        /// Stop holding servos.
+        Relax = "RELAX",
+    }
+}
+
+named! {
+    /// The kind of a reply line.
+    ReplyKind {
+        /// The answer to WHO?.
+        Here = "HERE",
+        /// The first line of discovery.
+        Header = "HDR",
+        /// A description.
+        Description = "DESC",
+        /// One capability in discovery.
+        Capability = "CAP",
+        /// One item of a list.
+        Record = "REC",
+        /// A write was carried out.
+        Ok = "OK",
+        /// A request couldn't be carried out.
+        Error = "ERR",
+        /// The last line of a list or discovery.
+        End = "END",
+    }
+}
+
+named! {
+    /// A servo setting that SET changes.
+    ServoField {
+        /// The closed position, in µs.
+        Closed = "CLOSED",
+        /// The open position, in µs.
+        Open = "OPEN",
+        /// The move time, in ms.
+        Speed = "SPEED",
+        /// Acceleration.
+        Accel = "ACCEL",
+        /// The label.
+        Label = "LABEL",
+        /// The group.
+        Group = "GROUP",
+    }
+}
+
+/// The capability field of a line. `Caps` is the roll call and discovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Capability {
+    /// `CAPS`: the roll call and discovery.
+    Caps,
+    /// `SERVO`.
+    Servo,
+    /// `CMD`.
+    Cmd,
+}
+
+impl Capability {
+    /// The name on the wire.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Capability::Caps => "CAPS",
+            Capability::Servo => "SERVO",
+            Capability::Cmd => "CMD",
+        }
+    }
+
+    /// The capability with this wire name, or `None` for one this crate
+    /// doesn't know.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "CAPS" => Some(Capability::Caps),
+            "SERVO" => Some(Capability::Servo),
+            "CMD" => Some(Capability::Cmd),
+            _ => None,
+        }
+    }
+}
+
+/// The capabilities a board answers requests for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CapabilitySet {
+    /// It answers SERVO requests.
+    pub servo: bool,
+    /// It answers CMD requests.
+    pub cmd: bool,
+}
+
+impl CapabilitySet {
+    /// Whether the board answers requests for `capability`.
+    #[must_use]
+    pub const fn contains(self, capability: Capability) -> bool {
+        match capability {
+            Capability::Caps => false,
+            Capability::Servo => self.servo,
+            Capability::Cmd => self.cmd,
+        }
+    }
+}
+
+/// A servo's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ServoState {
+    /// At rest.
+    Idle,
+    /// Moving.
+    Moving,
+    /// Held at its position.
+    Held,
+    /// In a fault.
+    Fault,
+    /// A state this crate doesn't know, read from a newer board. It can't be
+    /// written.
+    Unknown,
+}
+
+impl ServoState {
+    /// The name on the wire, or `None` for `Unknown`.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self {
+            ServoState::Idle => Some("idle"),
+            ServoState::Moving => Some("moving"),
+            ServoState::Held => Some("held"),
+            ServoState::Fault => Some("fault"),
+            ServoState::Unknown => None,
+        }
+    }
+
+    /// The state with this wire name. A name this crate doesn't know reads as
+    /// `Unknown`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "idle" => ServoState::Idle,
+            "moving" => ServoState::Moving,
+            "held" => ServoState::Held,
+            "fault" => ServoState::Fault,
+            _ => ServoState::Unknown,
+        }
+    }
+}
+
+named! {
+    /// Why a request couldn't be carried out.
+    ErrorReason {
+        /// An unknown capability, verb or field.
+        Unknown = "unknown",
+        /// A malformed or missing field.
+        Syntax = "syntax",
+        /// No item at that index.
+        Index = "index",
+        /// A value out of its range.
+        Range = "range",
+        /// The servo is managed by another controller.
+        Managed = "managed",
+        /// The setting can't be changed.
+        Readonly = "readonly",
+        /// Storing failed.
+        Storage = "storage",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_round_trip() {
+        for &verb in Verb::ALL {
+            assert_eq!(Verb::from_name(verb.name()), Some(verb));
+        }
+        for &kind in ReplyKind::ALL {
+            assert_eq!(ReplyKind::from_name(kind.name()), Some(kind));
+        }
+        for &field in ServoField::ALL {
+            assert_eq!(ServoField::from_name(field.name()), Some(field));
+        }
+        for capability in [Capability::Caps, Capability::Servo, Capability::Cmd] {
+            assert_eq!(Capability::from_name(capability.name()), Some(capability));
+        }
+        for state in [
+            ServoState::Idle,
+            ServoState::Moving,
+            ServoState::Held,
+            ServoState::Fault,
+        ] {
+            assert_eq!(ServoState::from_name(state.name().unwrap()), state);
+        }
+        assert_eq!(ServoState::Unknown.name(), None);
+        assert_eq!(ServoState::from_name("stalled"), ServoState::Unknown);
+        assert_eq!(Verb::from_name("who?"), None);
+        assert_eq!(Capability::from_name("LASER"), None);
+        assert_eq!(ErrorReason::from_name("storage"), Some(ErrorReason::Storage));
+        assert_eq!(ErrorReason::from_name("busy"), None);
+    }
+
+    #[test]
+    fn capability_sets() {
+        let servo = CapabilitySet {
+            servo: true,
+            cmd: false,
+        };
+        assert!(servo.contains(Capability::Servo));
+        assert!(!servo.contains(Capability::Cmd));
+        assert!(!servo.contains(Capability::Caps));
+        assert!(
+            CapabilitySet {
+                servo: false,
+                cmd: true
+            }
+            .contains(Capability::Cmd)
+        );
+    }
+}

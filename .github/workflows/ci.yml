@@ -58,6 +58,43 @@ jobs:
           path: coverage/
           retention-days: 30
 
+  # ── Rust: tests and vectors, lints, the no_std build, a coverage floor ───
+  # rust/rust-toolchain.toml pins the toolchain and the no_std target
+  # (DroidPowerSense's ESP32-C5).
+  rust:
+    name: Rust Tests + Coverage
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.4
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Build for the no_std target
+        run: cargo build --target riscv32imac-unknown-none-elf
+
+      - name: Run tests with coverage
+        run: cargo llvm-cov --fail-under-lines 80
+
   # ── Board compile checks ──────────────────────────────────────────────────
   # Builds every sketch in examples/ for every supported target (the CAN
   # examples, examples/can_*, for the ESP32s only). Platforms are
@@ -139,7 +176,7 @@ jobs:
   ci-result:
     name: CI Result
     if: always()
-    needs: [test, boards]
+    needs: [test, rust, boards]
     runs-on: ubuntu-latest
 
     steps:

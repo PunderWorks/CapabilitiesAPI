@@ -1,0 +1,607 @@
+//! Requests: the lines a client sends and a board reads (`docs/serial.md`).
+
+use crate::checksum::{ChecksumStatus, check_checksum};
+use crate::protocol::{
+    Capability, CapabilitySet, ErrorReason, MAX_INDEX, MAX_REQUEST_LENGTH, ServoField, Verb,
+};
+use crate::text::{
+    FieldReader, NumberError, is_printable, is_valid_board_id, is_valid_group, is_valid_label,
+    is_valid_nonce, parse_decimal,
+};
+use crate::writer::LineWriter;
+
+/// The item a RESET or RELAX names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Index {
+    /// One item, 0-254.
+    Item(u8),
+    /// Every item (`*`).
+    All,
+}
+
+/// The setting a SET changes, with its new value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServoSetting<'a> {
+    /// The closed position, in µs.
+    Closed(u16),
+    /// The open position, in µs.
+    Open(u16),
+    /// The move time, in ms.
+    Speed(u16),
+    /// Acceleration, or `None` for the board's default.
+    Accel(Option<u8>),
+    /// The label.
+    Label(&'a str),
+    /// The group.
+    Group(&'a str),
+}
+
+impl ServoSetting<'_> {
+    /// The field this setting changes.
+    #[must_use]
+    pub const fn field(&self) -> ServoField {
+        match self {
+            ServoSetting::Closed(_) => ServoField::Closed,
+            ServoSetting::Open(_) => ServoField::Open,
+            ServoSetting::Speed(_) => ServoField::Speed,
+            ServoSetting::Accel(_) => ServoField::Accel,
+            ServoSetting::Label(_) => ServoField::Label,
+            ServoSetting::Group(_) => ServoField::Group,
+        }
+    }
+}
+
+/// Where a MOVE sends a servo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveTarget {
+    /// A pulse width, in µs.
+    Microseconds(u16),
+    /// A percentage of the way from closed (0) to open (100).
+    Percent(u8),
+}
+
+/// What a request asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestBody<'a> {
+    /// `WHO?`: the roll call, or a ping of one board.
+    Who {
+        /// 1-4 characters, A-Z0-9.
+        nonce: &'a str,
+    },
+    /// `CAPS?`: discovery.
+    CapsQuery,
+    /// `LIST?`, of one item or all of them.
+    List {
+        /// The item, or `None` for all.
+        index: Option<u8>,
+    },
+    /// `SET`: change one setting of a servo.
+    Set {
+        /// The servo.
+        index: u8,
+        /// The setting and its new value.
+        setting: ServoSetting<'a>,
+    },
+    /// `SAVE`: store the servo settings.
+    Save,
+    /// `RESET`: restore servo settings to their defaults.
+    Reset {
+        /// The servo, or all of them.
+        index: Index,
+    },
+    /// `MOVE`: move a servo.
+    Move {
+        /// The servo.
+        index: u8,
+        /// Where to.
+        target: MoveTarget,
+        /// How long the move takes, or `None` for the servo's speed.
+        ms: Option<u16>,
+    },
+    /// `HOME`: move every servo to its closed position.
+    Home,
+    /// `RELAX`: stop holding servos.
+    Relax {
+        /// The servo, or all of them.
+        index: Index,
+    },
+}
+
+impl RequestBody<'_> {
+    /// The request's verb.
+    #[must_use]
+    pub const fn verb(&self) -> Verb {
+        match self {
+            RequestBody::Who { .. } => Verb::Who,
+            RequestBody::CapsQuery => Verb::CapsQuery,
+            RequestBody::List { .. } => Verb::List,
+            RequestBody::Set { .. } => Verb::Set,
+            RequestBody::Save => Verb::Save,
+            RequestBody::Reset { .. } => Verb::Reset,
+            RequestBody::Move { .. } => Verb::Move,
+            RequestBody::Home => Verb::Home,
+            RequestBody::Relax { .. } => Verb::Relax,
+        }
+    }
+
+    /// The item the request names, if it names one: what an OK or ERR echoes.
+    #[must_use]
+    pub const fn index(&self) -> Option<Index> {
+        match *self {
+            RequestBody::List { index: Some(index) }
+            | RequestBody::Set { index, .. }
+            | RequestBody::Move { index, .. } => Some(Index::Item(index)),
+            RequestBody::Reset { index } | RequestBody::Relax { index } => Some(index),
+            _ => None,
+        }
+    }
+}
+
+/// One request. Its text fields borrow from the line it was parsed from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request<'a> {
+    /// The board id, or `*` for the roll call.
+    pub board: &'a str,
+    /// `Caps` for WHO? and CAPS?, which have no capability field: the
+    /// capability their replies use.
+    pub capability: Capability,
+    /// What it asks for.
+    pub body: RequestBody<'a>,
+}
+
+/// A request addressed to this board that can't be carried out: what its ERR
+/// reply echoes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestError<'a> {
+    /// The capability as named on the line (`CAPS` for WHO? and CAPS?).
+    pub capability_name: &'a str,
+    /// The verb as received.
+    pub verb_name: &'a str,
+    /// The item, if the request named a valid one before the error.
+    pub index: Option<u8>,
+    /// Why.
+    pub reason: ErrorReason,
+}
+
+/// What [`parse_request`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParsedRequest<'a> {
+    /// Not for this board, or not a valid CAPI line: send nothing.
+    Ignore,
+    /// A request to carry out.
+    Request(Request<'a>),
+    /// Addressed to this board but can't be carried out: answer ERR.
+    Error(RequestError<'a>),
+}
+
+fn number_reason(error: NumberError) -> ErrorReason {
+    match error {
+        NumberError::Syntax => ErrorReason::Syntax,
+        NumberError::Range => ErrorReason::Range,
+    }
+}
+
+fn read_number(text: Option<&str>, max: u32) -> Result<u32, ErrorReason> {
+    parse_decimal(text.ok_or(ErrorReason::Syntax)?, max).map_err(number_reason)
+}
+
+/// Narrows a number already checked against a `u16` or `u8` maximum.
+fn narrow<T: TryFrom<u32>>(value: u32) -> T {
+    T::try_from(value).ok().expect("parsed within range")
+}
+
+/// Reads one item's index. A number that isn't one is `syntax`; one above
+/// 254 is `index`. A valid index is kept in `seen`, for the ERR of a later
+/// error.
+fn read_item(text: Option<&str>, seen: &mut Option<u8>) -> Result<u8, ErrorReason> {
+    let value =
+        parse_decimal(text.ok_or(ErrorReason::Syntax)?, u32::from(MAX_INDEX)).map_err(
+            |error| match error {
+                NumberError::Syntax => ErrorReason::Syntax,
+                NumberError::Range => ErrorReason::Index,
+            },
+        )?;
+    let index = narrow(value);
+    *seen = Some(index);
+    Ok(index)
+}
+
+/// An item's index, or `*` for all of them (RESET and RELAX).
+fn read_index(text: Option<&str>, seen: &mut Option<u8>) -> Result<Index, ErrorReason> {
+    match text {
+        Some("*") => Ok(Index::All),
+        text => read_item(text, seen).map(Index::Item),
+    }
+}
+
+/// LIST? with an optional index. An empty index field counts as none.
+fn read_list<'a>(
+    fields: &mut FieldReader<'a>,
+    seen: &mut Option<u8>,
+) -> Result<RequestBody<'a>, ErrorReason> {
+    let index = match fields.next() {
+        None | Some("") => None,
+        text => Some(read_item(text, seen)?),
+    };
+    Ok(RequestBody::List { index })
+}
+
+fn read_set<'a>(fields: &mut FieldReader<'a>, seen: &mut Option<u8>) -> Result<RequestBody<'a>, ErrorReason> {
+    let index = read_item(fields.next(), seen)?;
+    let field =
+        ServoField::from_name(fields.next().ok_or(ErrorReason::Syntax)?).ok_or(ErrorReason::Unknown)?;
+    let value = fields.next();
+    let setting = match field {
+        ServoField::Closed => ServoSetting::Closed(narrow(read_number(value, 65535)?)),
+        ServoField::Open => ServoSetting::Open(narrow(read_number(value, 65535)?)),
+        ServoField::Speed => ServoSetting::Speed(narrow(read_number(value, 65535)?)),
+        ServoField::Accel => match value.ok_or(ErrorReason::Syntax)? {
+            "" => ServoSetting::Accel(None), // the board's default
+            text => ServoSetting::Accel(Some(narrow(read_number(Some(text), 255)?))),
+        },
+        ServoField::Label => {
+            let text = value.ok_or(ErrorReason::Syntax)?;
+            if !is_valid_label(text) {
+                return Err(ErrorReason::Range);
+            }
+            ServoSetting::Label(text)
+        }
+        ServoField::Group => {
+            let text = value.ok_or(ErrorReason::Syntax)?;
+            if !is_valid_group(text) {
+                return Err(ErrorReason::Range);
+            }
+            ServoSetting::Group(text)
+        }
+    };
+    Ok(RequestBody::Set { index, setting })
+}
+
+fn read_move<'a>(
+    fields: &mut FieldReader<'a>,
+    seen: &mut Option<u8>,
+) -> Result<RequestBody<'a>, ErrorReason> {
+    let index = read_item(fields.next(), seen)?;
+    let target = match fields.next() {
+        None | Some("") => return Err(ErrorReason::Syntax),
+        Some(text) => match text.strip_suffix('%') {
+            Some(percent) => MoveTarget::Percent(narrow(read_number(Some(percent), 100)?)),
+            None => MoveTarget::Microseconds(narrow(read_number(Some(text), 65535)?)),
+        },
+    };
+    let ms = match fields.next() {
+        None | Some("") => None,
+        text => Some(narrow(read_number(text, 65535)?)),
+    };
+    Ok(RequestBody::Move { index, target, ms })
+}
+
+fn read_servo<'a>(
+    verb: Verb,
+    fields: &mut FieldReader<'a>,
+    seen: &mut Option<u8>,
+) -> Result<RequestBody<'a>, ErrorReason> {
+    match verb {
+        Verb::List => read_list(fields, seen),
+        Verb::Set => read_set(fields, seen),
+        Verb::Save => Ok(RequestBody::Save),
+        Verb::Home => Ok(RequestBody::Home),
+        Verb::Reset => Ok(RequestBody::Reset {
+            index: read_index(fields.next(), seen)?,
+        }),
+        Verb::Relax => Ok(RequestBody::Relax {
+            index: read_index(fields.next(), seen)?,
+        }),
+        Verb::Move => read_move(fields, seen),
+        Verb::Who | Verb::CapsQuery => Err(ErrorReason::Unknown),
+    }
+}
+
+/// Reads one request line, without its terminator, as the board `board_id`
+/// that answers requests for `capabilities`.
+#[must_use]
+pub fn parse_request<'a>(line: &'a [u8], board_id: &str, capabilities: CapabilitySet) -> ParsedRequest<'a> {
+    if line.len() > MAX_REQUEST_LENGTH || !is_printable(line) {
+        return ParsedRequest::Ignore;
+    }
+    let (status, body) = check_checksum(line);
+    if status == ChecksumStatus::Invalid {
+        return ParsedRequest::Ignore;
+    }
+    // Printable ASCII is always UTF-8.
+    let Some(body) = core::str::from_utf8(body)
+        .ok()
+        .and_then(|body| body.strip_prefix("CAPI,"))
+    else {
+        return ParsedRequest::Ignore;
+    };
+    let mut fields = FieldReader::new(body);
+    let board = fields.next().unwrap_or_default();
+    let every_board = board == "*";
+    if !every_board && board != board_id {
+        return ParsedRequest::Ignore;
+    }
+    let word = fields.next().unwrap_or_default();
+    let mut error = RequestError {
+        capability_name: Capability::Caps.name(),
+        verb_name: word,
+        index: None,
+        reason: ErrorReason::Syntax,
+    };
+    let request = |capability, body| {
+        ParsedRequest::Request(Request {
+            board,
+            capability,
+            body,
+        })
+    };
+
+    if word == Verb::Who.name() {
+        return match fields.next() {
+            Some(nonce) if is_valid_nonce(nonce) => request(Capability::Caps, RequestBody::Who { nonce }),
+            _ if every_board => ParsedRequest::Ignore,
+            _ => ParsedRequest::Error(error),
+        };
+    }
+    if every_board {
+        return ParsedRequest::Ignore;
+    }
+    if word == Verb::CapsQuery.name() {
+        return request(Capability::Caps, RequestBody::CapsQuery);
+    }
+
+    // A capability, then its verb.
+    let verb_name = fields.next().unwrap_or_default();
+    error.capability_name = word;
+    error.verb_name = verb_name;
+    let Some(capability) =
+        Capability::from_name(word).filter(|&capability| capabilities.contains(capability))
+    else {
+        return ParsedRequest::Error(RequestError {
+            reason: ErrorReason::Unknown,
+            ..error
+        });
+    };
+    let result = match Verb::from_name(verb_name) {
+        _ if verb_name.is_empty() => Err(ErrorReason::Syntax),
+        Some(verb) if capability == Capability::Servo => read_servo(verb, &mut fields, &mut error.index),
+        Some(Verb::List) => read_list(&mut fields, &mut error.index),
+        _ => Err(ErrorReason::Unknown),
+    };
+    match result {
+        Ok(body) => request(capability, body),
+        Err(reason) => ParsedRequest::Error(RequestError { reason, ..error }),
+    }
+}
+
+fn write_item(line: &mut LineWriter, index: u8) -> Option<()> {
+    (index <= MAX_INDEX).then(|| line.number(u32::from(index)))
+}
+
+/// Writes `request` as a line with its checksum into `buffer`. Returns its
+/// length, or `None` if a field is invalid or the line doesn't fit in
+/// [`MAX_REQUEST_LENGTH`] or the buffer.
+#[must_use]
+pub fn format_request(request: &Request, buffer: &mut [u8]) -> Option<usize> {
+    let mut line = LineWriter::new(buffer, MAX_REQUEST_LENGTH, true);
+    let every_board = request.board == "*";
+    if !every_board && !is_valid_board_id(request.board) {
+        line.fail();
+    }
+    line.field(request.board);
+    let body = &request.body;
+    match *body {
+        RequestBody::Who { nonce } => {
+            if !is_valid_nonce(nonce) {
+                line.fail();
+            }
+            line.field(Verb::Who.name());
+            line.field(nonce);
+            return line.finish();
+        }
+        _ if every_board => return None,
+        RequestBody::CapsQuery => {
+            line.field(Verb::CapsQuery.name());
+            return line.finish();
+        }
+        _ => {}
+    }
+    if request.capability == Capability::Caps {
+        return None;
+    }
+    line.field(request.capability.name());
+    line.field(body.verb().name());
+    match *body {
+        RequestBody::List { index: Some(index) } => write_item(&mut line, index)?,
+        RequestBody::Reset { index } | RequestBody::Relax { index } => match index {
+            Index::All => line.field("*"),
+            Index::Item(index) => write_item(&mut line, index)?,
+        },
+        RequestBody::Set { index, setting } => {
+            write_item(&mut line, index)?;
+            line.field(setting.field().name());
+            match setting {
+                ServoSetting::Closed(value) | ServoSetting::Open(value) | ServoSetting::Speed(value) => {
+                    line.number(u32::from(value));
+                }
+                ServoSetting::Accel(value) => line.optional_number(value.map(u32::from)),
+                ServoSetting::Label(text) if is_valid_label(text) => line.field(text),
+                ServoSetting::Group(text) if is_valid_group(text) => line.field(text),
+                ServoSetting::Label(_) | ServoSetting::Group(_) => return None,
+            }
+        }
+        RequestBody::Move { index, target, ms } => {
+            write_item(&mut line, index)?;
+            match target {
+                MoveTarget::Microseconds(us) => line.number(u32::from(us)),
+                MoveTarget::Percent(percent) if percent <= 100 => {
+                    line.number(u32::from(percent));
+                    line.append(b'%');
+                }
+                MoveTarget::Percent(_) => return None,
+            }
+            if let Some(ms) = ms {
+                line.number(u32::from(ms));
+            }
+        }
+        _ => {}
+    }
+    line.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: CapabilitySet = CapabilitySet {
+        servo: true,
+        cmd: true,
+    };
+
+    fn format(request: &Request) -> Option<String> {
+        let mut buffer = [0u8; MAX_REQUEST_LENGTH];
+        let length = format_request(request, &mut buffer)?;
+        Some(core::str::from_utf8(&buffer[..length]).unwrap().into())
+    }
+
+    fn servo(body: RequestBody) -> Request {
+        Request {
+            board: "BOARDA",
+            capability: Capability::Servo,
+            body,
+        }
+    }
+
+    extern crate std;
+    use std::string::String;
+
+    #[test]
+    fn errors_the_vectors_leave_out() {
+        fn error(line: &str) -> RequestError<'_> {
+            match parse_request(line.as_bytes(), "BOARDA", ALL) {
+                ParsedRequest::Error(error) => error,
+                other => panic!("{line}: {other:?}"),
+            }
+        }
+        // A verb that isn't SERVO's.
+        assert_eq!(error("CAPI,BOARDA,SERVO,WHO?,1").reason, ErrorReason::Unknown);
+        // An unknown SET field, and SET's missing parts.
+        assert_eq!(
+            error("CAPI,BOARDA,SERVO,SET,1,SPIN,3").reason,
+            ErrorReason::Unknown
+        );
+        assert_eq!(error("CAPI,BOARDA,SERVO,SET,1").reason, ErrorReason::Syntax);
+        assert_eq!(error("CAPI,BOARDA,SERVO,SET,1,ACCEL").reason, ErrorReason::Syntax);
+        assert_eq!(error("CAPI,BOARDA,SERVO,SET,1,LABEL").reason, ErrorReason::Syntax);
+        assert_eq!(error("CAPI,BOARDA,SERVO,SET,1,GROUP").reason, ErrorReason::Syntax);
+        assert_eq!(
+            error("CAPI,BOARDA,SERVO,SET,1,ACCEL,256").reason,
+            ErrorReason::Range
+        );
+        assert_eq!(
+            error("CAPI,BOARDA,SERVO,MOVE,1,1000,x").reason,
+            ErrorReason::Syntax
+        );
+        assert_eq!(error("CAPI,BOARDA,SERVO,RESET").reason, ErrorReason::Syntax);
+        // A capability this board doesn't answer for.
+        let servo_only = CapabilitySet {
+            servo: true,
+            cmd: false,
+        };
+        assert!(matches!(
+            parse_request(b"CAPI,BOARDA,CMD,LIST?", "BOARDA", servo_only),
+            ParsedRequest::Error(RequestError {
+                reason: ErrorReason::Unknown,
+                ..
+            })
+        ));
+        // Lines that aren't requests.
+        for line in ["CAPI,BOARDA,CAPS?*00", "CAPX,BOARDA,CAPS?", "CAPI,BOARDA,CAPS?\t"] {
+            assert_eq!(
+                parse_request(line.as_bytes(), "BOARDA", ALL),
+                ParsedRequest::Ignore,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn formats_every_body() {
+        let set = |setting| servo(RequestBody::Set { index: 1, setting });
+        assert_eq!(
+            format(&set(ServoSetting::Accel(Some(9)))).unwrap(),
+            "CAPI,BOARDA,SERVO,SET,1,ACCEL,9*82"
+        );
+        assert!(
+            format(&set(ServoSetting::Accel(None)))
+                .unwrap()
+                .starts_with("CAPI,BOARDA,SERVO,SET,1,ACCEL,*")
+        );
+        assert!(format(&set(ServoSetting::Speed(500))).is_some());
+        assert!(
+            format(&servo(RequestBody::Relax { index: Index::All }))
+                .unwrap()
+                .contains("RELAX,*")
+        );
+        assert!(
+            format(&servo(RequestBody::Reset {
+                index: Index::Item(2)
+            }))
+            .unwrap()
+            .contains("RESET,2")
+        );
+        assert!(format(&servo(RequestBody::Home)).is_some());
+        let list = Request {
+            board: "BOARDA",
+            capability: Capability::Cmd,
+            body: RequestBody::List { index: Some(4) },
+        };
+        assert!(format(&list).unwrap().starts_with("CAPI,BOARDA,CMD,LIST?,4*"));
+    }
+
+    #[test]
+    fn refuses_what_cant_be_written() {
+        let bad = [
+            Request {
+                board: "boarda",
+                capability: Capability::Caps,
+                body: RequestBody::CapsQuery,
+            },
+            Request {
+                board: "*",
+                capability: Capability::Caps,
+                body: RequestBody::CapsQuery,
+            },
+            Request {
+                board: "*",
+                capability: Capability::Caps,
+                body: RequestBody::Who { nonce: "abc" },
+            },
+            Request {
+                board: "BOARDA",
+                capability: Capability::Caps,
+                body: RequestBody::Save,
+            },
+            servo(RequestBody::List { index: Some(255) }),
+            servo(RequestBody::Relax {
+                index: Index::Item(255),
+            }),
+            servo(RequestBody::Set {
+                index: 1,
+                setting: ServoSetting::Label("a*b"),
+            }),
+            servo(RequestBody::Set {
+                index: 1,
+                setting: ServoSetting::Group("/"),
+            }),
+            servo(RequestBody::Move {
+                index: 1,
+                target: MoveTarget::Percent(101),
+                ms: None,
+            }),
+        ];
+        for request in bad {
+            assert_eq!(format(&request), None, "{request:?}");
+        }
+    }
+}

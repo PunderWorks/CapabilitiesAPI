@@ -1,0 +1,6 @@
+# The toolchain DroidPowerSense builds with, and its no_std target, which CI
+# builds the crate for.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]
+targets = ["riscv32imac-unknown-none-elf"]
