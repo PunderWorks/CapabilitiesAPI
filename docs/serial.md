@@ -161,8 +161,8 @@ QC,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
 **Example:**
 ```
 > QC,*,WHO?,7
-< QC,DOMEC,CAPS,HERE,7,1,Dome Controller
-< QC,BODY,CAPS,HERE,7,1,Body Controller
+< QC,BOARDB,CAPS,HERE,7,1,Board B
+< QC,BOARDA,CAPS,HERE,7,1,Board A
 ```
 
 ## Discovery
@@ -184,13 +184,13 @@ QC,<board>,CAPS,END
 
 **Example:**
 ```
-> QC,BODY,CAPS?
-< QC,BODY,CAPS,HDR,1,ESP32-C3,2.0.0,0,Body Controller
-< QC,BODY,CAPS,DESC,Body panels, arms and the utility arms, on a Maestro.
-< QC,BODY,CAPS,CAP,SERVO,1,19
-< QC,BODY,CAPS,CAP,CMD,1,24
-< QC,BODY,CAPS,CAP,OTA,1
-< QC,BODY,CAPS,END
+> QC,BOARDA,CAPS?
+< QC,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,0,Board A
+< QC,BOARDA,CAPS,DESC,Panels and arms, on a Maestro.
+< QC,BOARDA,CAPS,CAP,SERVO,1,19
+< QC,BOARDA,CAPS,CAP,CMD,1,24
+< QC,BOARDA,CAPS,CAP,OTA,1
+< QC,BOARDA,CAPS,END
 ```
 
 ## SERVO (version 1)
@@ -234,14 +234,14 @@ QC,<b>,SERVO,POS,<n>,<name>,<us>,<ms>
 
 **Example:**
 ```
-> QC,DOMEC,SERVO,LIST?,0
-< QC,DOMEC,SERVO,REC,0,D2,Dome/Pie,0,P,1100,2000,,held,Pie Panel 1
-< QC,DOMEC,SERVO,POS,0,Closed,1100,500
-< QC,DOMEC,SERVO,POS,0,Open,2000,500
-< QC,DOMEC,SERVO,POS,0,TinyOpen,1800,500
-< QC,DOMEC,SERVO,END
-> QC,DOMEC,SERVO,SET,0,LABEL,Pie 1
-< QC,DOMEC,SERVO,ERR,SET,0,readonly
+> QC,BOARDB,SERVO,LIST?,0
+< QC,BOARDB,SERVO,REC,0,D2,Head/Panels,0,P,1100,2000,,held,Panel 1
+< QC,BOARDB,SERVO,POS,0,Closed,1100,500
+< QC,BOARDB,SERVO,POS,0,Open,2000,500
+< QC,BOARDB,SERVO,POS,0,TinyOpen,1800,500
+< QC,BOARDB,SERVO,END
+> QC,BOARDB,SERVO,SET,0,LABEL,Panel One
+< QC,BOARDB,SERVO,ERR,SET,0,readonly
 ```
 
 ## CMD (version 1)
@@ -284,6 +284,6 @@ The C++ implementation's tests check each of these against the limit.
 | `error` | The request is addressed to the board but can't be carried out. The board answers with `ERR`, and the expected `verb`, `n` (`null` for `-`) and `reason` are given |
 | `ignore` | The receiver must ignore the line and send nothing |
 
-- **Requests** are read by a board whose id is `BODY`, and which supports `SERVO` and `CMD`.
+- **Requests** are read by a board whose id is `BOARDA`, and which supports `SERVO` and `CMD`.
 - **Replies** are read by a client.
 - **Implementations:** any of them, in any language, runs every case.

@@ -31,8 +31,8 @@ the decisions made so far. Add to it rather than re-deciding something settled t
 - **No heap after init.** Storage comes from template sizes or caller-provided buffers. An Uno
   has 2 KB of RAM.
 - **Generic.** Any board can answer the protocol, and any controller can be the client. Don't write
-  a particular droid, board set, id or wiring into the spec or the library. Real setups belong in
-  the example section of [docs/boards.md](docs/boards.md).
+  a particular droid, board set, id or wiring into the spec, the vectors or the library. A real
+  setup is documented in its own repos. Examples use placeholder ids such as `BOARDA`.
 - **Compatibility is versioned.** The protocol and each capability have an integer version, bumped
   only for a breaking change. Compatible changes append fields, and readers ignore what they don't
   know ([docs/model.md](docs/model.md#versions)). Say in the PR when a change is breaking.

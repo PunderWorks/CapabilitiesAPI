@@ -47,8 +47,8 @@ assumes a particular droid, board set or wiring. Board ids are defined by each b
 client finds the boards on a link with a roll call (`QC,*,WHO?,<nonce>`), which gets one line back from
 each board after a random delay. The nonce stops a board with two inbound paths from answering
 twice and looking like a duplicate. The client then asks each board for its capabilities in turn. No
-board has to be set up in the client first. Real setups are kept apart as
-examples ([boards.md](boards.md)).
+board has to be set up in the client first. A real setup is documented in
+its own repos, and examples here use placeholder ids.
 
 ### One data model, separate encodings
 
