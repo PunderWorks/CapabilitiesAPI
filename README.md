@@ -14,7 +14,7 @@ and a C++ library for ESP32 and Arduino boards; it has no hardware of its own.
 | Document | Contents |
 |---|---|
 | [docs/model.md](docs/model.md) | The data model: what a board reports, and the SERVO and CMD capabilities |
-| [docs/serial.md](docs/serial.md) | The serial encoding: `QC,...` text lines |
+| [docs/serial.md](docs/serial.md) | The serial encoding: `CAPI,...` text lines |
 | [vectors/serial.jsonl](vectors/serial.jsonl) | Shared test vectors that every implementation must pass |
 | [docs/boards.md](docs/boards.md) | What every board must do, and an example setup |
 | [docs/design.md](docs/design.md) | Decisions and open questions |

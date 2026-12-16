@@ -44,7 +44,7 @@ Matches PunderCAN, the other shared PunderWorks library, so any board firmware c
 
 Any board can report its capabilities, and any controller can be the client. Nothing in the spec
 assumes a particular droid, board set or wiring. Board ids are defined by each board's firmware. A
-client finds the boards on a link with a roll call (`QC,*,WHO?,<nonce>`), which gets one line back from
+client finds the boards on a link with a roll call (`CAPI,*,WHO?,<nonce>`), which gets one line back from
 each board after a random delay. The nonce stops a board with two inbound paths from answering
 twice and looking like a duplicate. The client then asks each board for its capabilities in turn. No
 board has to be set up in the client first. A real setup is documented in
@@ -59,7 +59,7 @@ its own encoding:
 
 ### Serial encoding: comma-separated text lines
 
-Fields are separated by commas and come in a fixed order. Every line starts `QC,`.
+Fields are separated by commas and come in a fixed order. Every line starts `CAPI,`.
 
 - **Why text, not binary:**
   - The lines must pass through what droids already use: Marcduino-style text command readers, WCB
@@ -72,6 +72,22 @@ Fields are separated by commas and come in a fixed order. Every line starts `QC,
   - JSON: too large for a 179-character mesh payload, and too costly to parse on AVR.
 - **Line limits:** 63 characters for a request (64-byte line buffers) and 179 for a reply (one
   WCB mesh payload).
+
+### Prefix: CAPI
+
+- **What it does:** every line starts `CAPI,` ("Capabilities API"), which separates this protocol
+  from other commands and status text on the same link.
+- **One prefix, not two:** the prefix names the protocol, not an action, so it fits queries and
+  commands alike. The verb says what a line does. One prefix means one string for a board to
+  check and one set of clashes to avoid.
+- **Four letters:** a two-letter prefix risks clashing with other firmware (DC, for example, could
+  read as power). Four letters plus the comma make a clash unlikely.
+- **Generic:** the name isn't tied to droids.
+- **Cost:** two characters per line. To keep requests within 63, the group limit dropped from 32
+  to 30 characters.
+- **Rejected:**
+  - `QC` ("query capabilities"): misnames the commands and is only two letters.
+  - A separate prefix for commands.
 
 ### How the definition is written
 

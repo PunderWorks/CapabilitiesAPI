@@ -19,24 +19,24 @@ of this spec: every implementation must pass them.
   field of a DESC line (below).
 - **Integers:** decimal without a sign or leading zeros (`0` itself is fine), except
   `legacy_mask`, which is uppercase hex without `0x`.
-- **Unknown lines:** any line that doesn't start with `QC,` is not part of this protocol, and both
+- **Unknown lines:** any line that doesn't start with `CAPI,` is not part of this protocol, and both
   sides ignore it. Boards print status text on the same port, and other commands share the link.
 
 ## Envelope
 
 ```
-QC,<board>,<CAP>,<VERB or KIND>[,<fields>...]
+CAPI,<board>,<CAP>,<VERB or KIND>[,<fields>...]
 ```
 
 | Field | Meaning |
 |---|---|
-| `QC` | The prefix: "query capabilities". It doesn't collide with the common droid command prefixes `:` `*` `@` `$` `#` `~`. A board whose own commands already start with `QC` can't use this protocol on that port |
+| `CAPI` | The prefix, for "Capabilities API". Four letters and a comma make a clash with another firmware's commands unlikely, and it doesn't collide with the common droid command prefixes `:` `*` `@` `$` `#` `~`. A board whose own commands already start with `CAPI,` can't use this protocol on that port |
 | `board` | The board's id ([model.md](model.md#board-id)). In a request, `*` means every board, and is allowed only for the roll call (`WHO?`) |
 | `CAP` | The capability, e.g. `SERVO`, or `CAPS` for the roll call and discovery |
 | `VERB` / `KIND` | In a request, what to do. In a reply, what kind of record the line is |
 
-There are two exceptions, both requests: the roll call `QC,<board or *>,WHO?,<nonce>` and
-discovery `QC,<board>,CAPS?`, which have no capability field. Their replies, `ERR` included, use `CAPS` as the
+There are two exceptions, both requests: the roll call `CAPI,<board or *>,WHO?,<nonce>` and
+discovery `CAPI,<board>,CAPS?`, which have no capability field. Their replies, `ERR` included, use `CAPS` as the
 capability.
 
 **Boards:**
@@ -47,10 +47,10 @@ capability.
 - A board answers every request addressed to it, and the roll call, with the reply lines below.
 - A board answers a capability or verb it doesn't support with `ERR` and the reason `unknown`.
 - A board sends a reply back on the path its request arrived on.
-- A board must ignore `QC` lines that arrive on a path it can't reply on, such as a receiver that
+- A board must ignore `CAPI` lines that arrive on a path it can't reply on, such as a receiver that
   hands the board a line's text with no way to answer the sender. Otherwise the client waits out a
   timeout on a path that can never answer.
-- A board may also choose not to read `QC` lines on a path it could reply on, for example its
+- A board may also choose not to read `CAPI` lines on a path it could reply on, for example its
   serial port while its mesh link is up.
 
 **Clients:**
@@ -80,7 +80,7 @@ capability.
 - For other requests, the copies can arrive out of order and undo newer writes, as above.
   Requests carry no sequence number, because there's no room in 63 characters.
 - **Prevention:**
-  - A board with two paths that can both carry the same request should listen for `QC` on only
+  - A board with two paths that can both carry the same request should listen for `CAPI` on only
     one of them. For example, it can use its mesh while the mesh is up, and its serial port
     otherwise.
   - A bridge should forward a request onto only one path to a given board
@@ -103,9 +103,9 @@ line.
 ## Reply kinds shared by every capability
 
 ```
-QC,<board>,<CAP>,OK,<verb>,<n or ->
-QC,<board>,<CAP>,ERR,<verb>,<n or ->,<reason>
-QC,<board>,<CAP>,END
+CAPI,<board>,<CAP>,OK,<verb>,<n or ->
+CAPI,<board>,<CAP>,ERR,<verb>,<n or ->,<reason>
+CAPI,<board>,<CAP>,END
 ```
 
 - `n` is the index the request named.
@@ -118,7 +118,7 @@ QC,<board>,<CAP>,END
 ## DESC lines
 
 ```
-QC,<board>,<CAP>,DESC,[<n>,]<text>
+CAPI,<board>,<CAP>,DESC,[<n>,]<text>
 ```
 
 - A DESC line carries free text, which may contain commas.
@@ -132,17 +132,17 @@ Finds every board on a link without the client knowing any of them in advance.
 
 **Request:**
 ```
-QC,*,WHO?,<nonce>
+CAPI,*,WHO?,<nonce>
 ```
 - `nonce` is 1–4 characters, `A-Z0-9`. A new one is used for every round, different from the round
   before; a counter will do.
 - The client sends the same nonce on every port, at the same time.
-- `QC,<board>,WHO?,<nonce>` asks one board, to check that it's still there. It gets the same
+- `CAPI,<board>,WHO?,<nonce>` asks one board, to check that it's still there. It gets the same
   reply.
 
 **Reply**, one line from every board that hears it:
 ```
-QC,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
+CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
 ```
 
 **Boards:**
@@ -154,7 +154,7 @@ QC,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
   share a medium, or a bridge with a small buffer, then rarely reply at the same moment. The wait
   can be a scheduled reply; it needn't block.
 - A `WHO?` to `*` without a valid nonce is ignored. One to the board's own id without a valid
-  nonce gets `QC,<board>,CAPS,ERR,WHO?,-,syntax`.
+  nonce gets `CAPI,<board>,CAPS,ERR,WHO?,-,syntax`.
 
 **Clients:**
 - A client runs at least two rounds. In each round it sends `WHO?` on every port with one nonce,
@@ -174,9 +174,9 @@ QC,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
 
 **Example:**
 ```
-> QC,*,WHO?,7
-< QC,BOARDB,CAPS,HERE,7,1,Board B
-< QC,BOARDA,CAPS,HERE,7,1,Board A
+> CAPI,*,WHO?,7
+< CAPI,BOARDB,CAPS,HERE,7,1,Board B
+< CAPI,BOARDA,CAPS,HERE,7,1,Board A
 ```
 
 ## Discovery
@@ -185,26 +185,26 @@ Asks one board, found by the roll call, for its full description.
 
 **Request:**
 ```
-QC,<board>,CAPS?
+CAPI,<board>,CAPS?
 ```
 
 **Reply, in this order:**
 ```
-QC,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<dirty 0|1>,<name>
-QC,<board>,CAPS,DESC,<description>                      (optional)
-QC,<board>,CAPS,CAP,<name>,<version>[,<count>]          (one per capability)
-QC,<board>,CAPS,END
+CAPI,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<dirty 0|1>,<name>
+CAPI,<board>,CAPS,DESC,<description>                      (optional)
+CAPI,<board>,CAPS,CAP,<name>,<version>[,<count>]          (one per capability)
+CAPI,<board>,CAPS,END
 ```
 
 **Example:**
 ```
-> QC,BOARDA,CAPS?
-< QC,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,0,Board A
-< QC,BOARDA,CAPS,DESC,Panels and arms, on a Maestro.
-< QC,BOARDA,CAPS,CAP,SERVO,1,19
-< QC,BOARDA,CAPS,CAP,CMD,1,24
-< QC,BOARDA,CAPS,CAP,OTA,1
-< QC,BOARDA,CAPS,END
+> CAPI,BOARDA,CAPS?
+< CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,0,Board A
+< CAPI,BOARDA,CAPS,DESC,Panels and arms, on a Maestro.
+< CAPI,BOARDA,CAPS,CAP,SERVO,1,19
+< CAPI,BOARDA,CAPS,CAP,CMD,1,24
+< CAPI,BOARDA,CAPS,CAP,OTA,1
+< CAPI,BOARDA,CAPS,END
 ```
 
 ## SERVO (version 1)
@@ -213,20 +213,20 @@ QC,<board>,CAPS,END
 
 | Request | Reply |
 |---|---|
-| `QC,<b>,SERVO,LIST?` | Every servo, each one's REC line followed by its POS lines, then `END` |
-| `QC,<b>,SERVO,LIST?,<n>` | Servo `n`'s REC and POS lines, then `END`. Use this to re-read one servo, since a full list of 19 servos takes about 2 s at 9600 baud |
-| `QC,<b>,SERVO,SET,<n>,MIN,<us>` | `OK` or `ERR` |
-| `QC,<b>,SERVO,SET,<n>,MAX,<us>` | |
-| `QC,<b>,SERVO,SET,<n>,ACCEL,<accel or empty>` | Empty means the board's default |
-| `QC,<b>,SERVO,SET,<n>,POS,<name>,<us>[,<ms>]` | Without `ms`, an existing position keeps its speed, and a new one gets the board's default |
-| `QC,<b>,SERVO,SET,<n>,DELPOS,<name>` | |
-| `QC,<b>,SERVO,SET,<n>,LABEL,<label>` | Optional (`readonly`) |
-| `QC,<b>,SERVO,SET,<n>,GROUP,<group>` | Optional (`readonly`) |
-| `QC,<b>,SERVO,SAVE` | `OK,SAVE,-`, or `ERR,SAVE,-,storage` |
-| `QC,<b>,SERVO,RESET,<n or *>` | |
-| `QC,<b>,SERVO,MOVE,<n>,<target>[,<ms>]` | The target is a position name, a whole number of µs, or `NN%` (0–100) |
-| `QC,<b>,SERVO,HOME` | `OK,HOME,-` |
-| `QC,<b>,SERVO,RELAX,<n or *>` | |
+| `CAPI,<b>,SERVO,LIST?` | Every servo, each one's REC line followed by its POS lines, then `END` |
+| `CAPI,<b>,SERVO,LIST?,<n>` | Servo `n`'s REC and POS lines, then `END`. Use this to re-read one servo, since a full list of 19 servos takes about 2 s at 9600 baud |
+| `CAPI,<b>,SERVO,SET,<n>,MIN,<us>` | `OK` or `ERR` |
+| `CAPI,<b>,SERVO,SET,<n>,MAX,<us>` | |
+| `CAPI,<b>,SERVO,SET,<n>,ACCEL,<accel or empty>` | Empty means the board's default |
+| `CAPI,<b>,SERVO,SET,<n>,POS,<name>,<us>[,<ms>]` | Without `ms`, an existing position keeps its speed, and a new one gets the board's default |
+| `CAPI,<b>,SERVO,SET,<n>,DELPOS,<name>` | |
+| `CAPI,<b>,SERVO,SET,<n>,LABEL,<label>` | Optional (`readonly`) |
+| `CAPI,<b>,SERVO,SET,<n>,GROUP,<group>` | Optional (`readonly`) |
+| `CAPI,<b>,SERVO,SAVE` | `OK,SAVE,-`, or `ERR,SAVE,-,storage` |
+| `CAPI,<b>,SERVO,RESET,<n or *>` | |
+| `CAPI,<b>,SERVO,MOVE,<n>,<target>[,<ms>]` | The target is a position name, a whole number of µs, or `NN%` (0–100) |
+| `CAPI,<b>,SERVO,HOME` | `OK,HOME,-` |
+| `CAPI,<b>,SERVO,RELAX,<n or *>` | |
 
 For `SET`, the reply's verb is `SET` and its index is `n`.
 
@@ -238,8 +238,8 @@ For `SET`, the reply's verb is `SET` and its index is `n`.
 ### Records
 
 ```
-QC,<b>,SERVO,REC,<n>,<channel>,<group>,<legacy_mask>,<flags>,<min_us>,<max_us>,<accel>,<state>,<label>
-QC,<b>,SERVO,POS,<n>,<name>,<us>,<ms>
+CAPI,<b>,SERVO,REC,<n>,<channel>,<group>,<legacy_mask>,<flags>,<min_us>,<max_us>,<accel>,<state>,<label>
+CAPI,<b>,SERVO,POS,<n>,<name>,<us>,<ms>
 ```
 
 - `flags` is its letters run together (`MP`), or empty.
@@ -248,26 +248,26 @@ QC,<b>,SERVO,POS,<n>,<name>,<us>,<ms>
 
 **Example:**
 ```
-> QC,BOARDB,SERVO,LIST?,0
-< QC,BOARDB,SERVO,REC,0,D2,Head/Panels,0,P,1100,2000,,held,Panel 1
-< QC,BOARDB,SERVO,POS,0,Closed,1100,500
-< QC,BOARDB,SERVO,POS,0,Open,2000,500
-< QC,BOARDB,SERVO,POS,0,TinyOpen,1800,500
-< QC,BOARDB,SERVO,END
-> QC,BOARDB,SERVO,SET,0,LABEL,Panel One
-< QC,BOARDB,SERVO,ERR,SET,0,readonly
+> CAPI,BOARDB,SERVO,LIST?,0
+< CAPI,BOARDB,SERVO,REC,0,D2,Head/Panels,0,P,1100,2000,,held,Panel 1
+< CAPI,BOARDB,SERVO,POS,0,Closed,1100,500
+< CAPI,BOARDB,SERVO,POS,0,Open,2000,500
+< CAPI,BOARDB,SERVO,POS,0,TinyOpen,1800,500
+< CAPI,BOARDB,SERVO,END
+> CAPI,BOARDB,SERVO,SET,0,LABEL,Panel One
+< CAPI,BOARDB,SERVO,ERR,SET,0,readonly
 ```
 
 ## CMD (version 1)
 
 | Request | Reply |
 |---|---|
-| `QC,<b>,CMD,LIST?` | For each command, a REC line and, if it has a description, a DESC line. Then `END` |
-| `QC,<b>,CMD,LIST?,<n>` | The same for command `n` |
+| `CAPI,<b>,CMD,LIST?` | For each command, a REC line and, if it has a description, a DESC line. Then `END` |
+| `CAPI,<b>,CMD,LIST?,<n>` | The same for command `n` |
 
 ```
-QC,<b>,CMD,REC,<n>,<duration_ms or empty>,<command>
-QC,<b>,CMD,DESC,<n>,<description>
+CAPI,<b>,CMD,REC,<n>,<duration_ms or empty>,<command>
+CAPI,<b>,CMD,DESC,<n>,<description>
 ```
 
 ## Worst-case lengths
@@ -277,12 +277,12 @@ With every field at its limit and the longest board id (6 characters):
 | Line | Length | Limit |
 |---|---|---|
 | `SERVO,SET,<n>,GROUP` request | 62 | 63 |
-| `SERVO,SET,<n>,POS` request | 48 | 63 |
-| `CAPS,HERE` reply | 53 | 179 |
-| `CAPS,HDR` reply | 79 | 179 |
+| `SERVO,SET,<n>,POS` request | 50 | 63 |
+| `CAPS,HERE` reply, 4-character nonce | 55 | 179 |
+| `CAPS,HDR` reply | 81 | 179 |
 | `SERVO,REC` reply, with all 26 flag letters | 147 | 179 |
-| `CMD,REC` reply | 91 | 179 |
-| `DESC` reply with `n` | 151 | 179 |
+| `CMD,REC` reply | 93 | 179 |
+| `DESC` reply with `n` | 153 | 179 |
 
 The C++ implementation's tests check each of these against the limit.
 

@@ -5,7 +5,7 @@ says nothing about bytes. An encoding maps it onto a link:
 
 | Encoding | Status | Where |
 |---|---|---|
-| Serial text lines (`QC,...`) | v1, this repo | [serial.md](serial.md) |
+| Serial text lines (`CAPI,...`) | v1, this repo | [serial.md](serial.md) |
 | CAN (DroneCAN) | Later | DSDL types in [PunderCAN](https://github.com/PunderWorks/PunderCAN), which owns every PunderWorks DSDL type and ID. This repo will map the model onto them. |
 
 A board behind a CAN-to-serial bridge can also carry the serial lines unchanged, as text. The
@@ -85,7 +85,7 @@ Index `n` is 0-based and stable: the board's list order, which doesn't change at
 |---|---|---|---|
 | `n` | integer | 0–254 | Index |
 | `channel` | text | 1–6 chars, `A-Za-z0-9` | The hardware channel, for people only: `M0` Maestro channel 0, `P13` PCA9685 channel 13, `D9` Arduino pin 9 |
-| `group` | path | 0–32 chars, `A-Za-z0-9 _-` and `/` between parts | Where it is, e.g. `Head/Panels`, `Body/Doors` |
+| `group` | path | 0–30 chars, `A-Za-z0-9 _-` and `/` between parts | Where it is, e.g. `Head/Panels`, `Body/Doors` |
 | `legacy_mask` | integer | 0–FFFFFFFF, written in hex | Board-specific bits that map the servo onto the board's older commands (for example, the group bits behind a Marcduino `:OPnn`). 0 if none |
 | `flags` | set of letters | `A-Z`, each at most once | See below |
 | `min_us` | integer | 0–65535 | Lowest pulse width, µs |

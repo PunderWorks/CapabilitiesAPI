@@ -13,18 +13,18 @@ boards, ids and wiring are documented in that droid's own repos, not here.
 - **Line buffer:** it reads request lines of up to 63 characters plus a terminator, so its line
   buffer is at least 64 bytes.
 - **What it ignores:**
-  - lines that don't start with `QC,`;
-  - `QC` lines addressed to another board id;
-  - `QC` lines on any path it can't reply on.
+  - lines that don't start with `CAPI,`;
+  - `CAPI` lines addressed to another board id;
+  - `CAPI` lines on any path it can't reply on.
 - **Silent boards:** a board that can't reply at all, such as one on a one-way wire, still works.
   The client shows it as "not reporting".
 
 ## Boards that pass input through
 
 - Some boards copy the commands they receive onto another link, to reach boards further along.
-  Such a board passes `QC` lines along like any other line.
+  Such a board passes `CAPI` lines along like any other line.
 - **What that means:**
-  - A `QC,*,WHO?` typed into that board also reaches every board behind it.
+  - A `CAPI,*,WHO?` typed into that board also reaches every board behind it.
   - Each of those boards answers on its own path, which isn't necessarily the one the line was
     typed into.
   - Board ids and nonces keep this harmless.
@@ -32,7 +32,7 @@ boards, ids and wiring are documented in that droid's own repos, not here.
 
 ## Bridges between a board and the client
 
-- **Routing:** a serial bridge, a mesh such as WCB, or a CAN-to-serial bridge must carry `QC`
+- **Routing:** a serial bridge, a mesh such as WCB, or a CAN-to-serial bridge must carry `CAPI`
   lines both ways: requests from the client to the board, and replies from the board back to the
   client's port or node.
 - **Whole lines:** a bridge must forward whole lines, so replies from different boards can
@@ -40,7 +40,7 @@ boards, ids and wiring are documented in that droid's own repos, not here.
 - **One path to a board:** if a bridge would forward a request onto several paths that reach the
   same board, for example a mesh broadcast and a serial port, do one of these:
   - set the bridge to use one path;
-  - have the board listen for `QC` on only one path.
+  - have the board listen for `CAPI` on only one path.
 
   Copies on two paths can arrive out of order, and a late copy of an older write undoes a newer
   one.
