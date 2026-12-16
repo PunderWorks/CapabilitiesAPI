@@ -14,7 +14,14 @@ the decisions made so far. Add to it rather than re-deciding something settled t
 
 - **One source of truth.** The schema lives here. Board repos consume this library instead of
   keeping their own copies of the types.
-- **Runs on ESP32 and classic Arduino.** The library must build on the ESP32-S3, the ESP32-C3 and
+- **The schema is language-neutral.** Not every board is C++: some firmware is Rust (as
+  DroidPowerSense already is). The schema and its rules (encoding, versioning, compatibility) are
+  defined in a language-neutral form in this repo, and that definition, not the C++ code, is the
+  source of truth. The C++ library is one implementation of it. Never settle a schema question in
+  C++ alone: write the rule down in [docs/design.md](docs/design.md) first, so a Rust
+  implementation can follow it. Prefer generating language bindings from the definition (as
+  PunderCAN does from DSDL) over hand-keeping parallel copies.
+- **Runs on ESP32 and classic Arduino.** The C++ library must build on the ESP32-S3, the ESP32-C3 and
   AVR boards such as the Uno. That means C++11 (avr-gcc), no STL, no exceptions and no RTTI.
   Include `<stdint.h>`-style C headers, not `<cstdint>`, since AVR has no C++ standard library.
 - **Portable core.** Nothing outside `src/capabilities/arduino/` may include Arduino, ESP-IDF or
@@ -22,8 +29,9 @@ the decisions made so far. Add to it rather than re-deciding something settled t
   in the core, which is compiled and tested natively.
 - **No heap after init.** Storage comes from template sizes or caller-provided buffers. An Uno
   has 2 KB of RAM.
-- **Compatibility is versioned.** `capabilities::kSchemaVersion` and `canRead()` in
-  `src/capabilities/version.h` say which documents a build can read. A change that an older reader
+- **Compatibility is versioned.** The rule is in [docs/design.md](docs/design.md#schema-versioning);
+  `capabilities::kSchemaVersion` and `canRead()` in `src/capabilities/version.h` are its C++
+  implementation. A change that an older reader
   would misread bumps the schema version; say so in the PR. Before 1.0 every minor bump is
   breaking.
 - Prefer small, focused classes and functions with clear responsibilities.

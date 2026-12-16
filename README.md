@@ -3,8 +3,9 @@
 [![CI](https://github.com/PunderWorks/CapabilitiesAPI/actions/workflows/ci.yml/badge.svg)](https://github.com/PunderWorks/CapabilitiesAPI/actions/workflows/ci.yml)
 
 The Droid Capabilities schema and interfaces. A PunderWorks droid controller or board uses it to
-describe what it can do, so every device describes itself the same way. It is a C++ library for
-ESP32 and Arduino boards, with no hardware of its own.
+describe what it can do, so every device describes itself the same way. The schema is
+language-neutral, because boards implement it in C++ or in Rust. This repo holds the definition
+and a C++ library for ESP32 and Arduino boards; it has no hardware of its own.
 
 ## Status
 
