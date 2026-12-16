@@ -75,6 +75,9 @@
 {"dir":"reply","line":"CAPI,BOARDA,SERVO,OK,SAVE,-*DE","expect":{"board":"BOARDA","cap":"SERVO","kind":"OK","verb":"SAVE","n":null}}
 {"dir":"reply","line":"CAPI,BOARDB,SERVO,ERR,SET,0,readonly*87","expect":{"board":"BOARDB","cap":"SERVO","kind":"ERR","verb":"SET","n":0,"reason":"readonly"}}
 {"dir":"reply","line":"CAPI,BOARDA,SERVO,ERR,MOVE,3,managed*7B","expect":{"board":"BOARDA","cap":"SERVO","kind":"ERR","verb":"MOVE","n":3,"reason":"managed"}}
+{"dir":"reply","line":"CAPI,BOARDA,SERVO,ERR,MOVE,3,stopped*3A","expect":{"board":"BOARDA","cap":"SERVO","kind":"ERR","verb":"MOVE","n":3,"reason":"stopped"}}
+{"dir":"reply","line":"CAPI,BOARDA,SERVO,ERR,HOME,-,stopped*DD","expect":{"board":"BOARDA","cap":"SERVO","kind":"ERR","verb":"HOME","n":null,"reason":"stopped"}}
+{"dir":"reply","line":"CAPI,BOARDA,SERVO,ERR,MOVE,3,jammed*F0","expect":{"board":"BOARDA","cap":"SERVO","kind":"ERR","verb":"MOVE","n":3,"reason":"jammed"}}
 {"dir":"reply","line":"CAPI,BOARDA,SERVO,END*E3","expect":{"board":"BOARDA","cap":"SERVO","kind":"END"}}
 {"dir":"reply","line":"CAPI,BOARDA,CMD,REC,4,2500,:SE01*B4","expect":{"board":"BOARDA","cap":"CMD","kind":"REC","n":4,"duration_ms":2500,"command":":SE01"}}
 {"dir":"reply","line":"CAPI,BOARDA,CMD,REC,5,,@1T5*0E","expect":{"board":"BOARDA","cap":"CMD","kind":"REC","n":5,"duration_ms":null,"command":"@1T5"}}

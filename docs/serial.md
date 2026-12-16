@@ -289,7 +289,7 @@ CAPI,<board>,CAPS,END
 | `CAPI,<b>,SERVO,SAVE` | `OK,SAVE,-`, or `ERR,SAVE,-,storage` |
 | `CAPI,<b>,SERVO,RESET,<n or *>` | |
 | `CAPI,<b>,SERVO,MOVE,<n>,<target>[,<ms>]` | The target is a whole number of µs, or `NN%` (0–100). `ms` overrides `speed_ms` for this move |
-| `CAPI,<b>,SERVO,HOME` | `OK,HOME,-` |
+| `CAPI,<b>,SERVO,HOME` | `OK,HOME,-`, or `ERR,HOME,-,stopped` while the board's stop holds motion |
 | `CAPI,<b>,SERVO,RELAX,<n or *>` | |
 
 For `SET`, the reply's verb is `SET` and its index is `n`.
