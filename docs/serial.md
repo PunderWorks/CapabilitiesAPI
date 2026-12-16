@@ -171,8 +171,12 @@ CAPI,*,WHO?,<nonce>
 
 **Reply**, one line from every board that hears it:
 ```
-CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
+CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>,<firmware>,<firmware_date>,<config_rev>
 ```
+
+`firmware`, `firmware_date` and `config_rev` are the same as in the discovery header, so a ping
+alone shows whether a board was reflashed or its settings changed
+([model.md](model.md#firmware-and-config-changes)).
 
 **Boards:**
 - A board answers each nonce once, on the path it arrived on first. A board can receive the same
@@ -204,13 +208,43 @@ CAPI,<board>,CAPS,HERE,<nonce>,<protocol>,<name>
 **Example:**
 ```
 > CAPI,*,WHO?,7*62
-< CAPI,BOARDB,CAPS,HERE,7,1,Board B*CB
-< CAPI,BOARDA,CAPS,HERE,7,1,Board A*0E
+< CAPI,BOARDB,CAPS,HERE,7,1,Board B,1.4.2,2026-11-20,*D4
+< CAPI,BOARDA,CAPS,HERE,7,1,Board A,2.0.0+g3d811a2,2026-12-01,12*FD
 ```
+
+### Checking a known board
+
+A client may remember the boards it has found, for example after the user registers them, and
+skip the roll call afterwards. It then pings each one.
+
+- **Ping:** `CAPI,<board>,WHO?,<nonce>`, which gets one `HERE` line, or nothing within 500 ms.
+  No answer means "not reporting".
+- **Where to send it:** at startup, and whenever the board's port isn't known, a client sends the
+  ping on every port, like the roll call, and records the port the `HERE` came back on. After
+  that it may ping on that port only. `WHO?` is the only request allowed on every port.
+- **On CAN**, the ping goes to the board's node.
+- **Change check:** the client compares `firmware`, `firmware_date` and `config_rev` in the
+  `HERE` with what it stored, as exact strings.
+  - If `firmware` or `firmware_date` differs, the board was reflashed. The client runs discovery
+    again and re-reads the capabilities it uses, since commands or servos may have changed.
+  - If only `config_rev` differs, a setting changed. The client re-reads the lists it uses.
+  - Otherwise it can keep what it stored.
+  - The client stores the `config_rev` from the discovery header, read before the lists. A change
+    made while it reads them then shows on the next ping.
+- **Manual re-read:** a client should also offer the user a way to read a board again, for boards
+  that leave `config_rev` empty or don't change `firmware` on every build.
+- **Example**, a board whose settings changed since the client stored `config_rev` 12:
+  ```
+  > CAPI,BOARDA,WHO?,8*88
+  < CAPI,BOARDA,CAPS,HERE,8,1,Board A,2.0.0+g3d811a2,2026-12-01,13*77
+  ```
 
 ## Discovery
 
-Asks one board, found by the roll call, for its full description.
+Asks one board, found by the roll call, for its full description: its header and which
+capabilities it has, with their counts. It doesn't return any capability's records. A client reads
+those separately, with that capability's own `LIST?`, when it needs them: for example
+`SERVO,LIST?` for a servo page and `CMD,LIST?` for a command picker.
 
 **Request:**
 ```
@@ -219,7 +253,7 @@ CAPI,<board>,CAPS?
 
 **Reply, in this order:**
 ```
-CAPI,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<dirty 0|1>,<name>
+CAPI,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<firmware_date>,<config_rev>,<dirty 0|1>,<name>
 CAPI,<board>,CAPS,DESC,<description>                      (optional)
 CAPI,<board>,CAPS,CAP,<name>,<version>[,<count>]          (one per capability)
 CAPI,<board>,CAPS,END
@@ -228,7 +262,7 @@ CAPI,<board>,CAPS,END
 **Example:**
 ```
 > CAPI,BOARDA,CAPS?*EF
-< CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0,0,Board A*33
+< CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,12,0,Board A*06
 < CAPI,BOARDA,CAPS,DESC,Panels and arms, on a Maestro.*39
 < CAPI,BOARDA,CAPS,CAP,SERVO,1,19*F2
 < CAPI,BOARDA,CAPS,CAP,CMD,1,24*2E
@@ -306,8 +340,8 @@ With every field at its limit, the longest board id (6 characters) and the check
 | `SERVO,SET,<n>,GROUP` request | 63 | 63 |
 | `SERVO,SET,<n>,LABEL` request | 59 | 63 |
 | `SERVO,MOVE` request, with `ms` | 41 | 63 |
-| `CAPS,HERE` reply, 4-character nonce | 58 | 179 |
-| `CAPS,HDR` reply | 84 | 179 |
+| `CAPS,HERE` reply, 4-character nonce | 108 | 179 |
+| `CAPS,HDR` reply | 121 | 179 |
 | `SERVO,REC` reply, with all 26 flag letters | 154 | 179 |
 | `CMD,REC` reply | 96 | 179 |
 | `DESC` reply with `n` | 156 | 179 |
@@ -322,12 +356,16 @@ and CAN. PunderCAN owns every PunderWorks DSDL type and ID: the service gets an 
 
 ```
 # punderworks.capi.Exchange
+uint8 index          # which line of the reply to return; 0 runs the request
 uint8[<=63] line     # a request line, checksum included
-uint8 index          # which line of the reply to return
 ---
-uint8[<=179] line    # one reply line, checksum included, or empty
 bool more            # true if the reply has a line after this one
+void7
+uint8[<=179] line    # one reply line, checksum included, or empty
 ```
+
+Each array comes last, so DroneCAN v0's tail-array optimisation drops its length prefix. A full
+request is then 64 bytes, and a full reply 180 bytes (26 frames).
 
 - **Addressing:** a request goes to one node by node ID. The line still carries the board's CAPI
   id, and a board applies the same rules to it as on serial.
@@ -351,7 +389,12 @@ bool more            # true if the reply has a line after this one
 - **No reply:** where serial would send nothing (a request the board ignores, or an index past the
   end), the board answers with an empty `line` and `more` false. The client treats an empty
   `line` as silence.
-- **Timeouts:** a service call that gets no response counts as 500 ms of silence on serial.
+- **Timeouts:** a service call that gets no response counts as 500 ms of silence on serial. A
+  client calls once (no retries), so a late answer to a write never runs it twice.
+- **Frame budget:** a board must have room in its CAN transmit queue for its longest reply line.
+  A 179-character line is 26 frames. A board with a small queue keeps its own lines shorter, for
+  example with short labels and groups. The limit on the wire stays 179, so any line that fits on
+  serial fits on CAN.
 - **Bridged boards:** a board behind a CAN-to-serial bridge stays serial. It speaks the serial
   lines, and the bridge carries them in its own wrapper, still to be defined.
 
