@@ -1,6 +1,6 @@
 [package]
 name = "capabilities"
-version = "0.2.0"
+version = "0.3.0"
 description = "The Droid Capabilities API (CAPI) for Rust firmware: no_std, no heap, no dependencies."
 edition = "2024"
 rust-version = "1.100"
