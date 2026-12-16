@@ -1,0 +1,658 @@
+//! The board side of CAPI: answers requests from the board's own description
+//! and its servo and command handlers (`docs/serial.md`, `docs/boards.md`).
+//!
+//! A [`Board`] is link-independent and keeps no state between the lines of
+//! one reply: line N of a reply is rebuilt on demand, as CAN paging needs. A
+//! link adapter reads request lines and sends what [`Board::answer`] returns.
+
+use crate::protocol::{
+    Capability, CapabilitySet, ErrorReason, MAX_INDEX, MAX_NONCE_LENGTH, MAX_PREFIXES, PROTOCOL_VERSION,
+};
+use crate::reply::{BoardInfo, CapabilityEntry, CommandRecord, Reply, ReplyBody, ServoRecord, format_reply};
+use crate::request::{Index, MoveTarget, ParsedRequest, Request, RequestBody, ServoSetting, parse_request};
+
+const CAPABILITY_VERSION: u8 = 1;
+
+/// A MOVE, after the board has checked it against the servo's two ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServoMove {
+    /// The target pulse width, between `closed_us` and `open_us`.
+    pub us: u16,
+    /// The percentage the request gave, if it gave one (0-100).
+    pub percent: Option<u8>,
+    /// How long the move takes, when the request overrides `speed_ms`.
+    pub ms: Option<u16>,
+}
+
+/// The board's servos. Implemented by the board's firmware.
+pub trait ServoHandler {
+    /// How many servos there are.
+    fn servo_count(&self) -> u8;
+    /// Servo `index` (always below [`servo_count`](Self::servo_count)). The
+    /// board fills in the record's `index` itself.
+    fn servo_record(&self, index: u8) -> ServoRecord<'_>;
+    /// SET: changes one live setting of servo `index`. The board has already
+    /// checked the index, and that the servo isn't managed.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives, e.g. [`ErrorReason::Readonly`].
+    fn set_servo(&mut self, index: u8, setting: ServoSetting<'_>) -> Result<(), ErrorReason>;
+    /// MOVE. A panel (flag `P`) runs its close or open action for 0 % and
+    /// 100 %. The board has checked the index, the ends and that the servo
+    /// isn't managed.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives, e.g. [`ErrorReason::Stopped`] while
+    /// the board's stop holds motion.
+    fn move_servo(&mut self, index: u8, servo_move: ServoMove) -> Result<(), ErrorReason>;
+    /// HOME: moves every servo that isn't managed to closed.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn home_servos(&mut self) -> Result<(), ErrorReason>;
+    /// RELAX one servo, or all of them.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn relax_servos(&mut self, index: Index) -> Result<(), ErrorReason>;
+    /// RESET one servo's settings to the firmware defaults, or every servo's.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn reset_servos(&mut self, index: Index) -> Result<(), ErrorReason>;
+    /// SAVE: writes every live setting to storage.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives, usually [`ErrorReason::Storage`].
+    fn save_servos(&mut self) -> Result<(), ErrorReason>;
+}
+
+/// The board's serial commands. Implemented by the board's firmware.
+pub trait CommandHandler {
+    /// How many commands there are.
+    fn command_count(&self) -> u8;
+    /// Command `index` and its description (empty for none). The board fills
+    /// in the record's `index` itself.
+    fn command_record(&self, index: u8) -> (CommandRecord<'_>, &str);
+}
+
+/// A board with no servos. It can't be built, so a `Board` with it never has
+/// servos.
+#[derive(Debug)]
+pub enum NoServos {}
+
+impl ServoHandler for NoServos {
+    fn servo_count(&self) -> u8 {
+        match *self {}
+    }
+    fn servo_record(&self, _: u8) -> ServoRecord<'_> {
+        match *self {}
+    }
+    fn set_servo(&mut self, _: u8, _: ServoSetting<'_>) -> Result<(), ErrorReason> {
+        match *self {}
+    }
+    fn move_servo(&mut self, _: u8, _: ServoMove) -> Result<(), ErrorReason> {
+        match *self {}
+    }
+    fn home_servos(&mut self) -> Result<(), ErrorReason> {
+        match *self {}
+    }
+    fn relax_servos(&mut self, _: Index) -> Result<(), ErrorReason> {
+        match *self {}
+    }
+    fn reset_servos(&mut self, _: Index) -> Result<(), ErrorReason> {
+        match *self {}
+    }
+    fn save_servos(&mut self) -> Result<(), ErrorReason> {
+        match *self {}
+    }
+}
+
+/// A board with no commands. It can't be built, so a `Board` with it never
+/// has commands.
+#[derive(Debug)]
+pub enum NoCommands {}
+
+impl CommandHandler for NoCommands {
+    fn command_count(&self) -> u8 {
+        match *self {}
+    }
+    fn command_record(&self, _: u8) -> (CommandRecord<'_>, &str) {
+        match *self {}
+    }
+}
+
+impl<T: ServoHandler + ?Sized> ServoHandler for &mut T {
+    fn servo_count(&self) -> u8 {
+        (**self).servo_count()
+    }
+    fn servo_record(&self, index: u8) -> ServoRecord<'_> {
+        (**self).servo_record(index)
+    }
+    fn set_servo(&mut self, index: u8, setting: ServoSetting<'_>) -> Result<(), ErrorReason> {
+        (**self).set_servo(index, setting)
+    }
+    fn move_servo(&mut self, index: u8, servo_move: ServoMove) -> Result<(), ErrorReason> {
+        (**self).move_servo(index, servo_move)
+    }
+    fn home_servos(&mut self) -> Result<(), ErrorReason> {
+        (**self).home_servos()
+    }
+    fn relax_servos(&mut self, index: Index) -> Result<(), ErrorReason> {
+        (**self).relax_servos(index)
+    }
+    fn reset_servos(&mut self, index: Index) -> Result<(), ErrorReason> {
+        (**self).reset_servos(index)
+    }
+    fn save_servos(&mut self) -> Result<(), ErrorReason> {
+        (**self).save_servos()
+    }
+}
+
+impl<T: CommandHandler + ?Sized> CommandHandler for &T {
+    fn command_count(&self) -> u8 {
+        (**self).command_count()
+    }
+    fn command_record(&self, index: u8) -> (CommandRecord<'_>, &str) {
+        (**self).command_record(index)
+    }
+}
+
+/// Capabilities that are only flags (`docs/model.md`, "Capabilities").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlagCapabilities {
+    /// `OTA`: firmware updates over the air.
+    pub ota: bool,
+    /// `CANFW`: firmware updates over CAN.
+    pub can_firmware: bool,
+    /// `WIFIAP`: a Wi-Fi access point.
+    pub wifi_ap: bool,
+}
+
+/// What a board says about itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BoardDescription<'d> {
+    /// 1-6 characters, A-Z0-9.
+    pub id: &'d str,
+    /// 1-24 characters.
+    pub name: &'d str,
+    /// 1-16 characters, e.g. `ESP32-C5`.
+    pub board_type: &'d str,
+    /// 1-32 characters; should change on every build.
+    pub firmware: &'d str,
+    /// `YYYY-MM-DD`, or empty if unknown.
+    pub firmware_date: &'d str,
+    /// 0-128 characters, or empty for none.
+    pub description: &'d str,
+    /// The flag capabilities.
+    pub flags: FlagCapabilities,
+    /// The command prefixes the board acts on, e.g. `["DM:", "#AP"]`.
+    /// Discovery reports the first [`MAX_PREFIXES`], each 1-8 printable
+    /// characters with no comma or space.
+    pub command_prefixes: &'d [&'d str],
+}
+
+/// One line of an answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    /// Characters written; 0 means send nothing for this line.
+    pub length: usize,
+    /// The reply has another line: ask for `line_index + 1`.
+    pub more: bool,
+    /// A HERE for WHO?: on serial, send it after a random 0-250 ms.
+    pub roll_call: bool,
+}
+
+/// Answers CAPI requests for one board.
+#[derive(Debug)]
+pub struct Board<'d, S = NoServos, C = NoCommands> {
+    description: BoardDescription<'d>,
+    servos: Option<S>,
+    commands: Option<C>,
+    config_rev: u16,
+    dirty: bool,
+    last_nonce: [u8; MAX_NONCE_LENGTH],
+    last_nonce_length: usize,
+}
+
+impl<'d> Board<'d> {
+    /// A board with no servos or commands. `config_rev` is where `config_rev`
+    /// starts: the value kept in storage, or a random one when the board
+    /// can't keep it (`docs/model.md`).
+    #[must_use]
+    pub fn new(description: BoardDescription<'d>, config_rev: u16) -> Self {
+        Board {
+            description,
+            servos: None,
+            commands: None,
+            config_rev,
+            dirty: false,
+            last_nonce: [0; MAX_NONCE_LENGTH],
+            last_nonce_length: 0,
+        }
+    }
+}
+
+impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
+    /// The same board, with servos: SERVO is reported and answered.
+    pub fn with_servos<T: ServoHandler>(self, servos: T) -> Board<'d, T, C> {
+        Board {
+            description: self.description,
+            servos: Some(servos),
+            commands: self.commands,
+            config_rev: self.config_rev,
+            dirty: self.dirty,
+            last_nonce: self.last_nonce,
+            last_nonce_length: self.last_nonce_length,
+        }
+    }
+
+    /// The same board, with commands: CMD is reported and answered.
+    pub fn with_commands<T: CommandHandler>(self, commands: T) -> Board<'d, S, T> {
+        Board {
+            description: self.description,
+            servos: self.servos,
+            commands: Some(commands),
+            config_rev: self.config_rev,
+            dirty: self.dirty,
+            last_nonce: self.last_nonce,
+            last_nonce_length: self.last_nonce_length,
+        }
+    }
+
+    /// The servo handler, if the board has one.
+    pub fn servos(&self) -> Option<&S> {
+        self.servos.as_ref()
+    }
+
+    /// The servo handler, if the board has one, to change outside CAPI.
+    pub fn servos_mut(&mut self) -> Option<&mut S> {
+        self.servos.as_mut()
+    }
+
+    /// The command handler, if the board has one.
+    pub fn commands(&self) -> Option<&C> {
+        self.commands.as_ref()
+    }
+
+    /// The command handler, if the board has one, to change outside CAPI.
+    pub fn commands_mut(&mut self) -> Option<&mut C> {
+        self.commands.as_mut()
+    }
+
+    /// The board's description.
+    pub fn description(&self) -> &BoardDescription<'d> {
+        &self.description
+    }
+
+    /// The current `config_rev`.
+    pub fn config_rev(&self) -> u16 {
+        self.config_rev
+    }
+
+    /// Settings changed since the last SAVE.
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// Settings changed outside CAPI, for example from the board's web page:
+    /// bumps `config_rev` and sets `dirty`. SET and RESET call it.
+    pub fn settings_changed(&mut self) {
+        self.config_rev = self.config_rev.wrapping_add(1);
+        self.dirty = true;
+    }
+
+    /// Settings were written to storage: clears `dirty`. SAVE calls it.
+    pub fn settings_saved(&mut self) {
+        self.dirty = false;
+    }
+
+    fn capabilities(&self) -> CapabilitySet {
+        CapabilitySet {
+            servo: self.servos.is_some(),
+            cmd: self.commands.is_some(),
+        }
+    }
+
+    /// Answers one request line, without its terminator, writing reply line
+    /// `line_index` into `out` ([`MAX_REPLY_LENGTH`](crate::MAX_REPLY_LENGTH)
+    /// bytes is always enough). Line 0 carries out the request; a write is
+    /// carried out only then. Ask for 1, 2 and on while `more` is true.
+    pub fn answer(&mut self, line: &[u8], line_index: u8, out: &mut [u8]) -> Answer {
+        let request = match parse_request(line, self.description.id, self.capabilities()) {
+            ParsedRequest::Error(error) if line_index == 0 => {
+                let body = ReplyBody::Error {
+                    verb: error.verb_name,
+                    index: error.index,
+                    reason: error.reason.name(),
+                };
+                return self.write(error.capability_name, body, false, out);
+            }
+            ParsedRequest::Ignore | ParsedRequest::Error(_) => return Answer::default(),
+            ParsedRequest::Request(request) => request,
+        };
+        match request.body {
+            RequestBody::Who { nonce } => self.roll_call(nonce, line_index, out),
+            RequestBody::CapsQuery => self.discovery(line_index, out),
+            RequestBody::List { index } if request.capability == Capability::Servo => {
+                self.list_servos(&request, index, line_index, out)
+            }
+            RequestBody::List { index } => self.list_commands(&request, index, line_index, out),
+            // A write has a one-line reply, and is carried out only at line
+            // 0, so a later page never runs it again.
+            _ if line_index != 0 => Answer::default(),
+            _ => self.servo_write(&request, out),
+        }
+    }
+
+    /// [`answer`](Self::answer) for a link where an empty line ends the
+    /// reply, such as CAN's Exchange: `more` is false whenever nothing is
+    /// written. Returns the line's length and `more`.
+    pub fn answer_exchange(&mut self, line: &[u8], line_index: u8, out: &mut [u8]) -> (usize, bool) {
+        let answer = self.answer(line, line_index, out);
+        (answer.length, answer.more && answer.length > 0)
+    }
+
+    fn write(&self, capability: &str, body: ReplyBody, more: bool, out: &mut [u8]) -> Answer {
+        let reply = Reply {
+            board: self.description.id,
+            capability,
+            body,
+            extra_fields: 0,
+        };
+        // A line that can't be written (a handler gave a field over its
+        // limit) is sent as nothing.
+        Answer {
+            length: format_reply(&reply, out).unwrap_or(0),
+            more,
+            roll_call: false,
+        }
+    }
+
+    fn error(&self, request: &Request, reason: ErrorReason, out: &mut [u8]) -> Answer {
+        let body = ReplyBody::Error {
+            verb: request.body.verb().name(),
+            index: echoed(request.body.index()),
+            reason: reason.name(),
+        };
+        self.write(request.capability.name(), body, false, out)
+    }
+
+    fn info(&self) -> BoardInfo<'d> {
+        BoardInfo {
+            protocol: PROTOCOL_VERSION,
+            board_type: self.description.board_type,
+            firmware: self.description.firmware,
+            firmware_date: self.description.firmware_date,
+            config_rev: Some(self.config_rev),
+            dirty: self.dirty,
+            name: self.description.name,
+        }
+    }
+
+    fn roll_call(&mut self, nonce: &str, line_index: u8, out: &mut [u8]) -> Answer {
+        // Each nonce is answered once, on the path it arrived on first.
+        if line_index != 0 || nonce.as_bytes() == &self.last_nonce[..self.last_nonce_length] {
+            return Answer::default();
+        }
+        self.last_nonce[..nonce.len()].copy_from_slice(nonce.as_bytes());
+        self.last_nonce_length = nonce.len();
+        let mut info = self.info();
+        info.board_type = "";
+        info.dirty = false;
+        let answer = self.write(
+            Capability::Caps.name(),
+            ReplyBody::Here { nonce, info },
+            false,
+            out,
+        );
+        Answer {
+            roll_call: true,
+            ..answer
+        }
+    }
+
+    /// HDR, DESC if there is a description, a CAP line per capability, a
+    /// PREFIX line per command prefix, END.
+    fn discovery(&self, line_index: u8, out: &mut [u8]) -> Answer {
+        let caps = Capability::Caps.name();
+        let entry = |name, count| {
+            ReplyBody::Capability(CapabilityEntry {
+                name,
+                version: CAPABILITY_VERSION,
+                count,
+            })
+        };
+        let flags = self.description.flags;
+        let lines = core::iter::once(ReplyBody::Header(self.info()))
+            .chain(
+                (!self.description.description.is_empty()).then_some(ReplyBody::Description {
+                    index: None,
+                    text: self.description.description,
+                }),
+            )
+            .chain(
+                self.servos
+                    .as_ref()
+                    .map(|servos| entry(Capability::Servo.name(), Some(servos.servo_count()))),
+            )
+            .chain(
+                self.commands
+                    .as_ref()
+                    .map(|commands| entry(Capability::Cmd.name(), Some(commands.command_count()))),
+            )
+            .chain(flags.ota.then(|| entry("OTA", None)))
+            .chain(flags.can_firmware.then(|| entry("CANFW", None)))
+            .chain(flags.wifi_ap.then(|| entry("WIFIAP", None)))
+            .chain(
+                self.description
+                    .command_prefixes
+                    .iter()
+                    .take(MAX_PREFIXES)
+                    .map(|&prefix| ReplyBody::Prefix(prefix)),
+            )
+            .chain(core::iter::once(ReplyBody::End));
+        match lines.enumerate().nth(usize::from(line_index)) {
+            Some((_, ReplyBody::End)) => self.write(caps, ReplyBody::End, false, out),
+            Some((_, body)) => self.write(caps, body, true, out),
+            None => Answer::default(),
+        }
+    }
+
+    /// A REC line per servo (or for servo n), then END.
+    fn list_servos(&self, request: &Request, index: Option<u8>, line_index: u8, out: &mut [u8]) -> Answer {
+        let Some(servos) = self.servos.as_ref() else {
+            return Answer::default();
+        };
+        let (first, records) = match index {
+            Some(index) if index >= servos.servo_count() => {
+                return if line_index == 0 {
+                    self.error(request, ErrorReason::Index, out)
+                } else {
+                    Answer::default()
+                };
+            }
+            Some(index) => (index, 1),
+            None => (0, servos.servo_count()),
+        };
+        let capability = request.capability.name();
+        if line_index < records {
+            let index = first + line_index;
+            let record = ServoRecord {
+                index,
+                ..servos.servo_record(index)
+            };
+            return self.write(capability, ReplyBody::Servo(record), true, out);
+        }
+        if line_index == records {
+            return self.write(capability, ReplyBody::End, false, out);
+        }
+        Answer::default()
+    }
+
+    /// For each command (or command n), a REC line and, if it has a
+    /// description, a DESC line. Then END.
+    fn list_commands(&self, request: &Request, index: Option<u8>, line_index: u8, out: &mut [u8]) -> Answer {
+        let Some(commands) = self.commands.as_ref() else {
+            return Answer::default();
+        };
+        let count = commands.command_count();
+        let range = match index {
+            Some(index) if index >= count => {
+                return if line_index == 0 {
+                    self.error(request, ErrorReason::Index, out)
+                } else {
+                    Answer::default()
+                };
+            }
+            Some(index) => index..index + 1,
+            None => 0..count,
+        };
+        let capability = request.capability.name();
+        // Walks the commands to find the one line `line_index` belongs to,
+        // since a command takes one line or two.
+        let mut line = 0u16;
+        let wanted = u16::from(line_index);
+        for index in range {
+            let (record, description) = commands.command_record(index);
+            if wanted == line {
+                return self.write(
+                    capability,
+                    ReplyBody::Command(CommandRecord { index, ..record }),
+                    true,
+                    out,
+                );
+            }
+            line += 1;
+            if !description.is_empty() {
+                if wanted == line {
+                    let body = ReplyBody::Description {
+                        index: Some(index),
+                        text: description,
+                    };
+                    return self.write(capability, body, true, out);
+                }
+                line += 1;
+            }
+        }
+        if wanted == line {
+            return self.write(capability, ReplyBody::End, false, out);
+        }
+        Answer::default()
+    }
+
+    fn servo_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
+        let Some(servos) = self.servos.as_mut() else {
+            return Answer::default();
+        };
+        if let Some(Index::Item(index)) = request.body.index()
+            && index >= servos.servo_count()
+        {
+            return self.error(request, ErrorReason::Index, out);
+        }
+        let result = match request.body {
+            RequestBody::Set { index, setting } => {
+                if servos.servo_record(index).flags.contains('M') {
+                    return self.error(request, ErrorReason::Managed, out);
+                }
+                servos.set_servo(index, setting).map(|()| true)
+            }
+            RequestBody::Move { index, target, ms } => {
+                let servo = servos.servo_record(index);
+                if servo.flags.contains('M') {
+                    return self.error(request, ErrorReason::Managed, out);
+                }
+                let servo_move = match target {
+                    MoveTarget::Percent(percent) => ServoMove {
+                        us: percent_to_us(&servo, percent),
+                        percent: Some(percent),
+                        ms,
+                    },
+                    // No move goes past either end.
+                    MoveTarget::Microseconds(us) if (low_end(&servo)..=high_end(&servo)).contains(&us) => {
+                        ServoMove {
+                            us,
+                            percent: None,
+                            ms,
+                        }
+                    }
+                    MoveTarget::Microseconds(_) => return self.error(request, ErrorReason::Range, out),
+                };
+                servos.move_servo(index, servo_move).map(|()| false)
+            }
+            RequestBody::Home => servos.home_servos().map(|()| false),
+            RequestBody::Relax { index } => servos.relax_servos(index).map(|()| false),
+            RequestBody::Reset { index } => servos.reset_servos(index).map(|()| true),
+            RequestBody::Save => match servos.save_servos() {
+                Ok(()) => {
+                    self.settings_saved();
+                    Ok(false)
+                }
+                Err(reason) => Err(reason),
+            },
+            RequestBody::Who { .. } | RequestBody::CapsQuery | RequestBody::List { .. } => {
+                unreachable!("answered before writes")
+            }
+        };
+        match result {
+            Err(reason) => self.error(request, reason, out),
+            Ok(changed) => {
+                if changed {
+                    self.settings_changed();
+                }
+                let body = ReplyBody::Ok {
+                    verb: request.body.verb().name(),
+                    index: echoed(request.body.index()),
+                };
+                self.write(request.capability.name(), body, false, out)
+            }
+        }
+    }
+}
+
+/// The index an OK or ERR echoes: `-` (`None`) for all of them.
+fn echoed(index: Option<Index>) -> Option<u8> {
+    match index {
+        Some(Index::Item(index)) if index <= MAX_INDEX => Some(index),
+        _ => None,
+    }
+}
+
+fn low_end(servo: &ServoRecord) -> u16 {
+    servo.closed_us.min(servo.open_us)
+}
+
+fn high_end(servo: &ServoRecord) -> u16 {
+    servo.closed_us.max(servo.open_us)
+}
+
+/// The pulse width for `percent` (0-100) between a servo's two ends, rounded
+/// to the nearest µs.
+#[must_use]
+pub fn percent_to_us(servo: &ServoRecord, percent: u8) -> u16 {
+    let closed = i32::from(servo.closed_us);
+    let span = i32::from(servo.open_us) - closed;
+    let offset = span * i32::from(percent);
+    let offset = (offset + if offset >= 0 { 50 } else { -50 }) / 100;
+    u16::try_from(closed + offset).unwrap_or(u16::MAX)
+}
+
+/// How long a move from `from_us` to `to_us` takes at `speed_ms` for the
+/// servo's full travel (`docs/model.md`: |Δus| / |`open_us` - `closed_us`| ×
+/// `speed_ms`), rounded, at most 65535.
+#[must_use]
+pub fn move_duration_ms(servo: &ServoRecord, from_us: u16, to_us: u16, speed_ms: u16) -> u16 {
+    let travel = u32::from(high_end(servo) - low_end(servo));
+    if travel == 0 {
+        return 0;
+    }
+    let delta = u32::from(from_us.abs_diff(to_us));
+    let ms = (delta * u32::from(speed_ms) + travel / 2) / travel;
+    u16::try_from(ms).unwrap_or(u16::MAX)
+}
