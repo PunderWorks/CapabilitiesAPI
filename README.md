@@ -9,7 +9,7 @@ and a C++ library for ESP32 and Arduino boards; it has no hardware of its own.
 
 ## Status
 
-**Spec agreed. The C++ line parser, formatter and board side are done. The client side and CAN are next.**
+**Spec agreed. The C++ line parser, formatter, board side and client side are done. CAN is next.**
 
 | Document | Contents |
 |---|---|
@@ -74,11 +74,14 @@ into the caller's buffer.
 | `crc8`, `checkChecksum`, `writeChecksum` | The `*HH` checksum on its own |
 | `Board`, with your `ServoHandler` and `CommandHandler` | Boards: answer every request from the board's description and its handlers. It checks indexes, managed servos and travel limits, and keeps `config_rev` and `dirty` |
 | `StreamBoard` (Arduino) | Serves a `Board` on a serial port, with the roll-call delay |
-| `LineReader` | Collects serial characters into request lines |
+| `CapiClient`, with your `ClientListener` | Clients: roll call, pings, one request at a time per board on the port it last answered on, duplicate ids, and the change check after each `HERE` |
+| `StreamClient` (Arduino) | Connects a `CapiClient` to one or more serial ports |
+| `LineReader`, `ReplyLineReader` | Collect serial characters into request or reply lines |
 
 `Board::answer()` keeps no state between the lines of a reply, so the same board can be served on
-CAN, where a client pages through a reply. The client side and the CAN adapters come in later
-PRs.
+CAN, where a client pages through a reply. The CAN adapters come in a later PR.
+
+`examples/find_boards` is a controller that runs a roll call and pings what it finds.
 
 ## Development
 
