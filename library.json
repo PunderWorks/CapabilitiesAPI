@@ -1,0 +1,20 @@
+{
+  "name": "CapabilitiesAPI",
+  "version": "0.1.0",
+  "description": "The Droid Capabilities schema and interfaces shared by PunderWorks droid firmware on ESP32 and Arduino.",
+  "keywords": ["droid", "capabilities", "schema", "punderworks"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PunderWorks/CapabilitiesAPI.git"
+  },
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": ["CapabilitiesAPI.h"],
+  "export": {
+    "include": ["src", "examples", "library.json", "library.properties", "LICENSE", "README.md"]
+  },
+  "build": {
+    "srcDir": "src"
+  }
+}

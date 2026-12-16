@@ -1,0 +1,80 @@
+# CapabilitiesAPI — Agent Notes
+
+## Purpose
+
+CapabilitiesAPI holds the Droid Capabilities schema and the C++ interfaces around it: how a
+PunderWorks droid controller or board describes what it can do, so that every device describes
+itself the same way. It is software only. There is no PCB in this repo, and no board-specific
+firmware: boards pull this library in through `lib_deps` (or the Arduino IDE).
+
+Read [docs/design.md](docs/design.md) before changing anything. It records the constraints and
+the decisions made so far. Add to it rather than re-deciding something settled there.
+
+## Design principles
+
+- **One source of truth.** The schema lives here. Board repos consume this library instead of
+  keeping their own copies of the types.
+- **Runs on ESP32 and classic Arduino.** The library must build on the ESP32-S3, the ESP32-C3 and
+  AVR boards such as the Uno. That means C++11 (avr-gcc), no STL, no exceptions and no RTTI.
+  Include `<stdint.h>`-style C headers, not `<cstdint>`, since AVR has no C++ standard library.
+- **Portable core.** Nothing outside `src/capabilities/arduino/` may include Arduino, ESP-IDF or
+  other platform headers. Adapters there are thin, with no logic worth testing. The logic lives
+  in the core, which is compiled and tested natively.
+- **No heap after init.** Storage comes from template sizes or caller-provided buffers. An Uno
+  has 2 KB of RAM.
+- **Compatibility is versioned.** `capabilities::kSchemaVersion` and `canRead()` in
+  `src/capabilities/version.h` say which documents a build can read. A change that an older reader
+  would misread bumps the schema version; say so in the PR. Before 1.0 every minor bump is
+  breaking.
+- Prefer small, focused classes and functions with clear responsibilities.
+
+## Other repos
+
+The boards that will use this library live in sibling repos (Amidala, SnipsControllers and
+others). Don't edit other repos from here: read them, and report what they need.
+
+## Testing
+
+```
+pio test -e native
+scripts/coverage.sh --fail-under 80
+```
+
+- All new logic gets unit tests in `test/`, on the native PlatformIO environment, with no hardware.
+  Don't add test dependencies that need Arduino or physical devices.
+- The native env compiles at `-std=c++11 -Wall -Wextra -Werror`, so a newer language feature or a
+  warning fails the tests before it can break an AVR build.
+- The native envs build with AddressSanitizer and UndefinedBehaviorSanitizer
+  (`scripts/native_sanitizers.py`). A suite that dies as `ERRORED` (on Linux, `signal SIGHUP`) is
+  usually a sanitizer finding: run `.pio/build/native/program` to see the report. Set
+  `CAPABILITIES_NO_SANITIZERS=1` to build without them.
+- GCC's UBSan (CI runs on Linux) checks a few things macOS clang's doesn't, such as `memcpy` from a
+  null pointer even for 0 bytes, so a CI-only finding is possible.
+- Every bug fix gets a regression test that would have caught it.
+- CI fails below 80 % line coverage of `src/` (excluding `src/capabilities/arduino/`). The
+  threshold catches regressions and is not a target. Don't lower it, or grow the exclusion list,
+  to get a PR through.
+
+## CI
+
+`.github/workflows/ci.yml`. The only required check on `main` is `CI Result`, a final job that
+passes only if every other job succeeded or was skipped. Add any new job to its `needs` list, or
+that job won't block merges. Pin PlatformIO platforms by exact version or release URL: unpinned
+platforms share one cache slot on Jessica's machine.
+
+The board builds compile `examples/print_version` for each supported target. When a new example
+exercises more of the library, add it to those builds.
+
+## Git workflow
+
+**All changes go through pull requests — never push directly to `main`.** History is linear:
+rebase, never merge. Land PRs with `gh pr merge --rebase`. The remote is `origin`
+(`PunderWorks/CapabilitiesAPI`).
+
+Because PRs land by rebase, `git branch -d` and `--merged` won't recognize a landed branch. Confirm
+via `git log --oneline` or `gh pr view <branch> --json state`, then `git branch -D <branch>`.
+
+## Releases
+
+Bump `version` in both `library.json` and `library.properties` together, then tag `vX.Y.Z` on
+`main`. Boards pin a tag in `lib_deps`.

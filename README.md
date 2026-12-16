@@ -1,0 +1,76 @@
+# CapabilitiesAPI
+
+[![CI](https://github.com/PunderWorks/CapabilitiesAPI/actions/workflows/ci.yml/badge.svg)](https://github.com/PunderWorks/CapabilitiesAPI/actions/workflows/ci.yml)
+
+The Droid Capabilities schema and interfaces. A PunderWorks droid controller or board uses it to
+describe what it can do, so every device describes itself the same way. It is a C++ library for
+ESP32 and Arduino boards, with no hardware of its own.
+
+## Status
+
+**Skeleton.** The repository, native tests, CI and the schema version check are in place. The
+schema itself is still to be designed; see [docs/design.md](docs/design.md).
+
+## Supported targets
+
+| Target | Toolchain | Checked in CI |
+|---|---|---|
+| ESP32-S3, ESP32-C3 | Arduino on ESP-IDF (pioarduino) | Compile |
+| Arduino Uno and other AVR boards | avr-gcc, C++11 | Compile |
+| Native (host) | GCC or clang | Unit tests, ASan, UBSan, coverage |
+
+## Using it
+
+### PlatformIO
+
+Add it to an environment with a pinned tag:
+
+```ini
+lib_deps =
+	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.1.0
+```
+
+### Arduino IDE
+
+Install the repository as a library (Sketch → Include Library → Add .ZIP Library), then:
+
+```cpp
+#include <CapabilitiesAPI.h>
+
+void setup() {
+  Serial.begin(115200);
+  Serial.println(capabilities::kSchemaVersion.major);
+}
+```
+
+[examples/print_version](examples/print_version) is a complete sketch.
+
+## Development
+
+Requires [PlatformIO](https://platformio.org/) Core, and [gcovr](https://gcovr.com/) for coverage.
+
+```bash
+# Unit tests (no hardware), with AddressSanitizer and UndefinedBehaviorSanitizer
+pio test -e native
+
+# The same with a coverage report in coverage/ (CI fails below 80 % of lines)
+scripts/coverage.sh --fail-under 80
+
+# Compile the example for a board, as CI does
+pio ci examples/print_version --lib . --board uno
+```
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| [`src/CapabilitiesAPI.h`](src/CapabilitiesAPI.h) | Umbrella header for the Arduino IDE |
+| [`src/capabilities/`](src/capabilities) | The library's portable core |
+| [`test/`](test) | Native unit tests |
+| [`examples/`](examples) | Sketches; CI compiles them for every supported board |
+| [`docs/`](docs) | Design notes and decisions |
+| [`scripts/`](scripts) | Test and coverage scripts |
+
+## License
+
+MIT. See [LICENSE](LICENSE).
