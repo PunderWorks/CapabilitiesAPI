@@ -19,7 +19,7 @@ and a C++ library for ESP32 and Arduino boards; it has no hardware of its own.
 | [docs/boards.md](docs/boards.md) | What every board and bridge must do |
 | [docs/design.md](docs/design.md) | Decisions, with their reasons |
 
-Next: the PunderCAN service for CAN, then the C++ implementation in its own PRs. Then v0.1.0 gets tagged. A Rust implementation follows in this repo.
+v0.1.0 is the first release: protocol 1, and the C++ library for boards and clients on serial and CAN. A Rust implementation follows in this repo.
 
 ## Supported targets
 
