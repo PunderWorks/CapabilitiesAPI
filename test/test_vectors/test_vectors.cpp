@@ -1,0 +1,283 @@
+// Runs every case in vectors/serial.jsonl (through the generated
+// capi_vectors.h; see scripts/vector_header.py) against the parser, and checks
+// that formatting what was parsed gives back the same line.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unity.h>
+
+#include "capabilities/checksum.h"
+#include "capabilities/reply.h"
+#include "capabilities/request.h"
+#include "capi_vectors.h"
+
+using namespace capabilities;
+
+namespace {
+
+const char kBoardId[] = "BOARDA";
+const uint8_t kCapabilities = kServoCapability | kCmdCapability;
+
+// Builds the canonical `key=value;...` form vector_header.py writes.
+class Items {
+ public:
+  void raw(const char* key, const char* value) {
+    snprintf(items_[count_++], sizeof(items_[0]), "%s=%s", key, value);
+  }
+  void text(const char* key, Span value) {
+    snprintf(items_[count_++], sizeof(items_[0]), "%s=%.*s", key, static_cast<int>(value.size),
+             value.size ? value.data : "");
+  }
+  void number(const char* key, unsigned long value) {
+    snprintf(items_[count_++], sizeof(items_[0]), "%s=%lu", key, value);
+  }
+  void nullable(const char* key, bool present, unsigned long value) {
+    if (present) {
+      number(key, value);
+    } else {
+      raw(key, "null");
+    }
+  }
+  void nullableText(const char* key, Span value) {
+    if (value.empty()) {
+      raw(key, "null");
+    } else {
+      text(key, value);
+    }
+  }
+  void flag(const char* key, bool value) { raw(key, value ? "true" : "false"); }
+
+  const char* render() {
+    qsort(items_, static_cast<size_t>(count_), sizeof(items_[0]), compare);
+    out_[0] = '\0';
+    for (int i = 0; i < count_; ++i) {
+      if (i) strcat(out_, ";");
+      strcat(out_, items_[i]);
+    }
+    return out_;
+  }
+
+ private:
+  static int compare(const void* a, const void* b) {
+    return strcmp(static_cast<const char*>(a), static_cast<const char*>(b));
+  }
+
+  char items_[24][200];
+  int count_ = 0;
+  char out_[24 * 200];
+};
+
+void renderRequest(const Request& r, Items& items) {
+  items.text("board", r.board);
+  items.text("verb", r.verbName);
+  if (r.verb == Verb::kWho) items.text("nonce", r.nonce);
+  if (r.verb != Verb::kWho && r.verb != Verb::kCapsQuery) items.text("cap", r.capabilityName);
+  if (r.hasIndex) {
+    if (r.index == kAllItems) {
+      items.raw("n", "*");
+    } else {
+      items.number("n", r.index);
+    }
+  }
+  if (r.verb == Verb::kSet) {
+    items.raw("field", servoFieldName(r.field));
+    switch (r.field) {
+      case ServoField::kClosed:
+      case ServoField::kOpen:
+        items.number("us", r.value);
+        break;
+      case ServoField::kSpeed:
+        items.number("ms", r.value);
+        break;
+      case ServoField::kAccel:
+        items.nullable("accel", r.hasValue, r.value);
+        break;
+      case ServoField::kLabel:
+        items.text("label", r.text);
+        break;
+      case ServoField::kGroup:
+        items.text("group", r.text);
+        break;
+    }
+  }
+  if (r.verb == Verb::kMove) {
+    items.number(r.unit == MoveUnit::kPercent ? "target.percent" : "target.us", r.value);
+    items.nullable("ms", r.hasMs, r.ms);
+  }
+}
+
+void renderError(const Request& r, Items& items) {
+  items.text("verb", r.verbName);
+  items.nullable("n", r.hasIndex, r.index);
+  items.raw("reason", errorReasonName(r.reason));
+}
+
+void renderReply(const Reply& r, Items& items) {
+  const BoardInfo& info = r.info;
+  items.text("board", r.board);
+  items.text("cap", r.capabilityName);
+  items.raw("kind", replyKindName(r.kind));
+  switch (r.kind) {
+    case ReplyKind::kHere:
+      items.text("nonce", r.nonce);
+      items.number("protocol", info.protocol);
+      items.text("name", info.name);
+      items.text("firmware", info.firmware);
+      items.nullableText("firmware_date", info.firmwareDate);
+      items.nullable("config_rev", info.hasConfigRev, info.configRev);
+      break;
+    case ReplyKind::kHeader:
+      items.number("protocol", info.protocol);
+      items.text("board_type", info.boardType);
+      items.text("firmware", info.firmware);
+      items.nullableText("firmware_date", info.firmwareDate);
+      items.nullable("config_rev", info.hasConfigRev, info.configRev);
+      items.flag("dirty", info.dirty);
+      items.text("name", info.name);
+      break;
+    case ReplyKind::kDescription:
+      if (r.hasIndex) items.number("n", r.index);
+      items.text("description", r.text);
+      break;
+    case ReplyKind::kCapability:
+      items.text("name", r.entry.name);
+      items.number("version", r.entry.version);
+      items.nullable("count", r.entry.hasCount, r.entry.count);
+      break;
+    case ReplyKind::kRecord:
+      if (r.capability == Capability::kServo) {
+        const ServoRecord& s = r.servo;
+        items.number("n", s.index);
+        items.text("channel", s.channel);
+        items.text("group", s.group);
+        items.number("legacy_mask", s.legacyMask);
+        items.text("flags", s.flags);
+        items.number("closed_us", s.closedUs);
+        items.number("open_us", s.openUs);
+        items.number("speed_ms", s.speedMs);
+        items.nullable("accel", s.hasAccel, s.accel);
+        items.raw("state", s.state == ServoState::kUnknown ? "unknown" : servoStateName(s.state));
+        items.text("label", s.label);
+      } else {
+        const CommandRecord& c = r.command;
+        items.number("n", c.index);
+        items.nullable("duration_ms", c.hasDuration, c.durationMs);
+        items.text("command", c.command);
+      }
+      break;
+    case ReplyKind::kOk:
+    case ReplyKind::kError:
+      items.text("verb", r.verb);
+      items.nullable("n", r.hasIndex, r.index);
+      if (r.kind == ReplyKind::kError) items.text("reason", r.reasonName);
+      break;
+    case ReplyKind::kEnd:
+      break;
+  }
+}
+
+void message(char* out, size_t size, const VectorCase& c) {
+  snprintf(out, size, "vectors/serial.jsonl:%d: %s", c.lineNumber, c.line);
+}
+
+// The line as formatting writes it: with its checksum, even when the vector
+// leaves it off.
+void signedLine(const char* line, char* out, size_t size) {
+  size_t length = strlen(line);
+  size_t body = 0;
+  snprintf(out, size, "%s", line);
+  if (checkChecksum(line, length, body) == ChecksumStatus::kAbsent && length + 4 <= size) {
+    writeChecksum(line, length, out + length);
+    out[length + 3] = '\0';
+  }
+}
+
+void test_requests(void) {
+  int checked = 0;
+  for (const VectorCase& c : kVectorCases) {
+    if (!c.request) continue;
+    char where[300];
+    message(where, sizeof(where), c);
+    Request request;
+    RequestStatus status = parseRequest(c.line, strlen(c.line), kBoardId, kCapabilities, request);
+    Items items;
+    switch (c.outcome) {
+      case 'i':
+        TEST_ASSERT_EQUAL_MESSAGE(RequestStatus::kIgnore, status, where);
+        break;
+      case 'x':
+        TEST_ASSERT_EQUAL_MESSAGE(RequestStatus::kError, status, where);
+        renderError(request, items);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(c.expected, items.render(), where);
+        break;
+      default: {
+        TEST_ASSERT_EQUAL_MESSAGE(RequestStatus::kOk, status, where);
+        renderRequest(request, items);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(c.expected, items.render(), where);
+        char expected[kRequestBufferSize + 3];
+        signedLine(c.line, expected, sizeof(expected));
+        char formatted[kRequestBufferSize];
+        TEST_ASSERT_NOT_EQUAL_MESSAGE(0, formatRequest(request, formatted, sizeof(formatted)), where);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(expected, formatted, where);
+        break;
+      }
+    }
+    ++checked;
+  }
+  TEST_ASSERT_GREATER_THAN(40, checked);
+}
+
+void test_replies(void) {
+  int checked = 0;
+  for (const VectorCase& c : kVectorCases) {
+    if (c.request) continue;
+    char where[300];
+    message(where, sizeof(where), c);
+    Reply reply;
+    bool read = parseReply(c.line, strlen(c.line), reply);
+    if (c.outcome == 'i') {
+      TEST_ASSERT_FALSE_MESSAGE(read, where);
+    } else {
+      TEST_ASSERT_TRUE_MESSAGE(read, where);
+      Items items;
+      renderReply(reply, items);
+      TEST_ASSERT_EQUAL_STRING_MESSAGE(c.expected, items.render(), where);
+      // A state this library doesn't know can't be written back.
+      bool unknownState = reply.kind == ReplyKind::kRecord &&
+                          reply.capability == Capability::kServo &&
+                          reply.servo.state == ServoState::kUnknown;
+      if (!unknownState) {
+        char formatted[kReplyBufferSize];
+        TEST_ASSERT_NOT_EQUAL_MESSAGE(0, formatReply(reply, formatted, sizeof(formatted)), where);
+        // Formatting then parsing again reads the same.
+        Reply again;
+        TEST_ASSERT_TRUE_MESSAGE(parseReply(formatted, strlen(formatted), again), where);
+        Items reread;
+        renderReply(again, reread);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(c.expected, reread.render(), where);
+        // And gives back the same line, unless the reader dropped something:
+        // fields after the known ones, or a malformed date read as empty.
+        bool hasDate = reply.kind == ReplyKind::kHere || reply.kind == ReplyKind::kHeader;
+        bool dateDropped = hasDate && reply.info.firmwareDate.empty();
+        if (reply.extraFields == 0 && !dateDropped) {
+          TEST_ASSERT_EQUAL_STRING_MESSAGE(c.line, formatted, where);
+        }
+      }
+    }
+    ++checked;
+  }
+  TEST_ASSERT_GREATER_THAN(25, checked);
+}
+
+}  // namespace
+
+void setUp(void) {}
+void tearDown(void) {}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_requests);
+  RUN_TEST(test_replies);
+  return UNITY_END();
+}

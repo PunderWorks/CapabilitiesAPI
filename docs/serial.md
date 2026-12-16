@@ -137,7 +137,9 @@ CAPI,<board>,<CAP>,END
 ```
 
 - `n` is the index the request named.
-- `-` is for a request without one, or with `*`.
+- `-` is for a request without one, or with `*`, or one whose index wasn't a valid number.
+- An index above 254 gets `index`, and one that isn't a number gets `syntax`. Both are echoed as
+  `-`.
 - `reason` is one of the error reasons in [model.md](model.md#servo).
 - `END` closes a reply of several lines.
 - An `ERR` for a malformed request echoes the verb as received, or an empty field if there was

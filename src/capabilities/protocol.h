@@ -1,0 +1,86 @@
+#pragma once
+
+// Protocol constants and the names that appear on the wire (docs/model.md,
+// docs/serial.md).
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "capabilities/text.h"
+
+namespace capabilities {
+
+// The protocol version this library reads and writes.
+constexpr uint8_t kProtocolVersion = 1;
+
+// Line limits, checksum included, terminator not.
+constexpr size_t kMaxRequestLength = 63;
+constexpr size_t kMaxReplyLength = 179;
+// Buffer sizes that hold a line at its limit plus a NUL.
+constexpr size_t kRequestBufferSize = kMaxRequestLength + 1;
+constexpr size_t kReplyBufferSize = kMaxReplyLength + 1;
+
+// Field limits.
+constexpr uint8_t kMaxBoardIdLength = 6;
+constexpr uint8_t kMaxNonceLength = 4;
+constexpr uint8_t kMaxCapabilityNameLength = 8;
+constexpr uint8_t kMaxNameLength = 24;
+constexpr uint8_t kMaxBoardTypeLength = 16;
+constexpr uint8_t kMaxFirmwareLength = 32;
+constexpr uint8_t kMaxDescriptionLength = 128;
+constexpr uint8_t kMaxChannelLength = 6;
+constexpr uint8_t kMaxGroupLength = 28;
+constexpr uint8_t kMaxLabelLength = 24;
+constexpr uint8_t kMaxCommandLength = 63;
+constexpr uint8_t kMaxIndex = 254;
+// The index of a request that names every item (`*`).
+constexpr uint8_t kAllItems = 255;
+
+// The capability field of a line. kCaps is the roll call and discovery.
+enum class Capability : uint8_t { kCaps, kServo, kCmd, kOther };
+
+// Bits for the capabilities a board answers requests for.
+constexpr uint8_t kServoCapability = 1 << 0;
+constexpr uint8_t kCmdCapability = 1 << 1;
+
+enum class Verb : uint8_t { kWho, kCapsQuery, kList, kSet, kSave, kReset, kMove, kHome, kRelax };
+
+enum class ReplyKind : uint8_t { kHere, kHeader, kDescription, kCapability, kRecord, kOk, kError, kEnd };
+
+enum class ServoField : uint8_t { kClosed, kOpen, kSpeed, kAccel, kLabel, kGroup };
+
+enum class ServoState : uint8_t { kIdle, kMoving, kHeld, kFault, kUnknown };
+
+// kOther is a reason this library doesn't know, read from a newer board.
+enum class ErrorReason : uint8_t {
+  kUnknown,
+  kSyntax,
+  kIndex,
+  kRange,
+  kManaged,
+  kReadonly,
+  kStorage,
+  kOther
+};
+
+// Names on the wire. Each *Name function returns "" for a value with no name
+// (such as kOther), and each *FromName returns false for a name it doesn't know.
+const char* capabilityName(Capability capability);
+Capability capabilityFromName(Span name);  // kOther when unknown
+
+const char* verbName(Verb verb);
+bool verbFromName(Span name, Verb& verb);
+
+const char* replyKindName(ReplyKind kind);
+bool replyKindFromName(Span name, ReplyKind& kind);
+
+const char* servoFieldName(ServoField field);
+bool servoFieldFromName(Span name, ServoField& field);
+
+const char* servoStateName(ServoState state);
+ServoState servoStateFromName(Span name);  // kUnknown when unknown
+
+const char* errorReasonName(ErrorReason reason);
+ErrorReason errorReasonFromName(Span name);  // kOther when unknown
+
+}  // namespace capabilities

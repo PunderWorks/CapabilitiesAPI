@@ -178,8 +178,8 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 - **When it changes:** a version goes up only for a breaking change.
 - **Compatible changes:** append fields or add record kinds, and readers ignore what they don't
   know. That lets mismatched boards and clients degrade gracefully instead of refusing each other.
-- **The scaffold's C++ code is out of date:** it still has a major/minor `SchemaVersion` and
-  `canRead()`. The implementation PR replaces them.
+- **In C++:** `kProtocolVersion` is the protocol version the library speaks. The scaffold's
+  major/minor `SchemaVersion` is gone.
 
 ## Open questions
 

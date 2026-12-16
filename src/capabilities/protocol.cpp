@@ -1,0 +1,88 @@
+#include "capabilities/protocol.h"
+
+namespace capabilities {
+
+namespace {
+
+const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD"};
+const char* const kVerbNames[] = {"WHO?", "CAPS?", "LIST?", "SET", "SAVE",
+                                  "RESET", "MOVE", "HOME", "RELAX"};
+const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP", "REC", "OK", "ERR", "END"};
+const char* const kServoFieldNames[] = {"CLOSED", "OPEN", "SPEED", "ACCEL", "LABEL", "GROUP"};
+const char* const kServoStateNames[] = {"idle", "moving", "held", "fault"};
+const char* const kErrorReasonNames[] = {"unknown", "syntax",   "index",  "range",
+                                         "managed", "readonly", "storage"};
+
+template <size_t N>
+const char* nameAt(const char* const (&names)[N], uint8_t index) {
+  return index < N ? names[index] : "";
+}
+
+// The index of `name` in `names`, or N when it isn't there.
+template <size_t N>
+uint8_t indexOf(const char* const (&names)[N], Span name) {
+  for (uint8_t i = 0; i < N; ++i) {
+    if (name.equals(names[i])) return i;
+  }
+  return N;
+}
+
+template <typename Enum, size_t N>
+bool lookup(const char* const (&names)[N], Span name, Enum& value) {
+  uint8_t index = indexOf(names, name);
+  if (index == N) return false;
+  value = static_cast<Enum>(index);
+  return true;
+}
+
+}  // namespace
+
+const char* capabilityName(Capability capability) {
+  return nameAt(kCapabilityNames, static_cast<uint8_t>(capability));
+}
+
+Capability capabilityFromName(Span name) {
+  Capability capability = Capability::kOther;
+  lookup(kCapabilityNames, name, capability);
+  return capability;
+}
+
+const char* verbName(Verb verb) { return nameAt(kVerbNames, static_cast<uint8_t>(verb)); }
+
+bool verbFromName(Span name, Verb& verb) { return lookup(kVerbNames, name, verb); }
+
+const char* replyKindName(ReplyKind kind) {
+  return nameAt(kReplyKindNames, static_cast<uint8_t>(kind));
+}
+
+bool replyKindFromName(Span name, ReplyKind& kind) { return lookup(kReplyKindNames, name, kind); }
+
+const char* servoFieldName(ServoField field) {
+  return nameAt(kServoFieldNames, static_cast<uint8_t>(field));
+}
+
+bool servoFieldFromName(Span name, ServoField& field) {
+  return lookup(kServoFieldNames, name, field);
+}
+
+const char* servoStateName(ServoState state) {
+  return nameAt(kServoStateNames, static_cast<uint8_t>(state));
+}
+
+ServoState servoStateFromName(Span name) {
+  ServoState state = ServoState::kUnknown;
+  lookup(kServoStateNames, name, state);
+  return state;
+}
+
+const char* errorReasonName(ErrorReason reason) {
+  return nameAt(kErrorReasonNames, static_cast<uint8_t>(reason));
+}
+
+ErrorReason errorReasonFromName(Span name) {
+  ErrorReason reason = ErrorReason::kOther;
+  lookup(kErrorReasonNames, name, reason);
+  return reason;
+}
+
+}  // namespace capabilities

@@ -1,0 +1,239 @@
+// Text helpers, the checksum and the line writer.
+
+#include <string.h>
+#include <unity.h>
+
+#include "capabilities/checksum.h"
+#include "capabilities/line_writer.h"
+#include "capabilities/protocol.h"
+#include "capabilities/text.h"
+
+using namespace capabilities;
+
+namespace {
+
+Span S(const char* text) { return Span::of(text); }
+
+void test_span(void) {
+  TEST_ASSERT_TRUE(S("ABC").equals("ABC"));
+  TEST_ASSERT_FALSE(S("ABC").equals("AB"));
+  TEST_ASSERT_TRUE(S("").equals(""));
+  TEST_ASSERT_TRUE(S("ABC").equals(S("ABC")));
+  TEST_ASSERT_FALSE(S("ABC").equals(S("ABD")));
+  TEST_ASSERT_TRUE(Span::of(nullptr).empty());
+  TEST_ASSERT_FALSE(Span::of(nullptr).contains(','));
+  TEST_ASSERT_TRUE(S("a,b").contains(','));
+  char longText[300];
+  memset(longText, 'x', sizeof(longText) - 1);
+  longText[sizeof(longText) - 1] = '\0';
+  TEST_ASSERT_EQUAL(255, Span::of(longText).size);
+}
+
+void test_field_reader(void) {
+  const char line[] = "a,,b,";
+  FieldReader fields(line, strlen(line));
+  Span f;
+  TEST_ASSERT_TRUE(fields.next(f));
+  TEST_ASSERT_TRUE(f.equals("a"));
+  TEST_ASSERT_TRUE(fields.next(f));
+  TEST_ASSERT_TRUE(f.empty());
+  TEST_ASSERT_TRUE(fields.next(f));
+  TEST_ASSERT_TRUE(f.equals("b"));
+  TEST_ASSERT_TRUE(fields.next(f));
+  TEST_ASSERT_TRUE(f.empty());
+  TEST_ASSERT_FALSE(fields.next(f));
+  TEST_ASSERT_FALSE(fields.rest(f));
+
+  const char desc[] = "4,Scream, loudly";
+  FieldReader text(desc, strlen(desc));
+  TEST_ASSERT_TRUE(text.next(f));
+  TEST_ASSERT_TRUE(text.rest(f));
+  TEST_ASSERT_TRUE(f.equals("Scream, loudly"));
+  TEST_ASSERT_EQUAL(0, text.skipRemaining());
+
+  const char extra[] = "x,y,z";
+  FieldReader three(extra, strlen(extra));
+  TEST_ASSERT_TRUE(three.next(f));
+  TEST_ASSERT_EQUAL(2, three.skipRemaining());
+}
+
+void test_parse_decimal(void) {
+  uint32_t v = 0;
+  TEST_ASSERT_EQUAL(NumberStatus::kOk, parseDecimal(S("0"), 10, v));
+  TEST_ASSERT_EQUAL(0, v);
+  TEST_ASSERT_EQUAL(NumberStatus::kOk, parseDecimal(S("65535"), 65535, v));
+  TEST_ASSERT_EQUAL(65535, v);
+  TEST_ASSERT_EQUAL(NumberStatus::kRange, parseDecimal(S("65536"), 65535, v));
+  TEST_ASSERT_EQUAL(NumberStatus::kRange, parseDecimal(S("99999999999"), 65535, v));
+  TEST_ASSERT_EQUAL(NumberStatus::kRange, parseDecimal(S("4294967296"), 0xFFFFFFFFUL, v));
+  TEST_ASSERT_EQUAL(NumberStatus::kOk, parseDecimal(S("4294967295"), 0xFFFFFFFFUL, v));
+  TEST_ASSERT_EQUAL(NumberStatus::kRange, parseDecimal(S("9"), 5, v));
+  TEST_ASSERT_EQUAL(NumberStatus::kSyntax, parseDecimal(S(""), 10, v));
+  TEST_ASSERT_EQUAL(NumberStatus::kSyntax, parseDecimal(S("01"), 10, v));
+  TEST_ASSERT_EQUAL(NumberStatus::kSyntax, parseDecimal(S("-1"), 10, v));
+  TEST_ASSERT_EQUAL(NumberStatus::kSyntax, parseDecimal(S("1a"), 10, v));
+}
+
+void test_parse_hex(void) {
+  uint32_t v = 0;
+  TEST_ASSERT_TRUE(parseHex(S("FFFFFFFF"), v));
+  TEST_ASSERT_EQUAL_HEX32(0xFFFFFFFF, v);
+  TEST_ASSERT_TRUE(parseHex(S("0A"), v));
+  TEST_ASSERT_EQUAL(10, v);
+  TEST_ASSERT_FALSE(parseHex(S(""), v));
+  TEST_ASSERT_FALSE(parseHex(S("123456789"), v));
+  TEST_ASSERT_FALSE(parseHex(S("ff"), v));
+  TEST_ASSERT_FALSE(parseHex(S("G"), v));
+}
+
+void test_validators(void) {
+  TEST_ASSERT_TRUE(isValidBoardId(S("BOARD1")));
+  TEST_ASSERT_FALSE(isValidBoardId(S("BOARD12")));
+  TEST_ASSERT_FALSE(isValidBoardId(S("")));
+  TEST_ASSERT_FALSE(isValidBoardId(S("board")));
+  TEST_ASSERT_TRUE(isValidNonce(S("A1Z9")));
+  TEST_ASSERT_FALSE(isValidNonce(S("A1Z90")));
+  TEST_ASSERT_TRUE(isValidCapabilityName(S("WIFIAP")));
+  TEST_ASSERT_FALSE(isValidCapabilityName(S("TOOLONGNM")));
+  TEST_ASSERT_TRUE(isValidChannel(S("P13")));
+  TEST_ASSERT_FALSE(isValidChannel(S("P-13")));
+
+  TEST_ASSERT_TRUE(isValidLabel(S("")));
+  TEST_ASSERT_TRUE(isValidLabel(S("Left Door (front)")));
+  TEST_ASSERT_FALSE(isValidLabel(S("A;B")));
+  TEST_ASSERT_FALSE(isValidLabel(S("A@B")));
+  TEST_ASSERT_FALSE(isValidLabel(S("A*B")));
+  TEST_ASSERT_FALSE(isValidLabel(S("A,B")));
+  TEST_ASSERT_FALSE(isValidLabel(S("1234567890123456789012345")));
+
+  TEST_ASSERT_TRUE(isValidGroup(S("")));
+  TEST_ASSERT_TRUE(isValidGroup(S("Body/Doors_1-a b")));
+  TEST_ASSERT_FALSE(isValidGroup(S("/Body")));
+  TEST_ASSERT_FALSE(isValidGroup(S("Body/")));
+  TEST_ASSERT_FALSE(isValidGroup(S("Body//Doors")));
+  TEST_ASSERT_FALSE(isValidGroup(S("Body.Doors")));
+  TEST_ASSERT_FALSE(isValidGroup(S("12345678901234567890123456789")));
+
+  TEST_ASSERT_TRUE(isValidText(S("x"), 1, 2));
+  TEST_ASSERT_FALSE(isValidText(S(""), 1, 2));
+  TEST_ASSERT_FALSE(isValidText(S("xyz"), 1, 2));
+  TEST_ASSERT_FALSE(isValidText(S("\t"), 0, 2));
+
+  TEST_ASSERT_TRUE(isValidDate(S("2026-12-31")));
+  TEST_ASSERT_FALSE(isValidDate(S("2026-13-01")));
+  TEST_ASSERT_FALSE(isValidDate(S("2026-00-01")));
+  TEST_ASSERT_FALSE(isValidDate(S("2026-12-00")));
+  TEST_ASSERT_FALSE(isValidDate(S("2026-12-32")));
+  TEST_ASSERT_FALSE(isValidDate(S("2026/12/01")));
+  TEST_ASSERT_FALSE(isValidDate(S("2026-1a-01")));
+  TEST_ASSERT_FALSE(isValidDate(S("26-12-01")));
+
+  TEST_ASSERT_TRUE(isValidFlags(S("")));
+  TEST_ASSERT_TRUE(isValidFlags(S("MPZ")));
+  TEST_ASSERT_FALSE(isValidFlags(S("MM")));
+  TEST_ASSERT_FALSE(isValidFlags(S("m")));
+}
+
+void test_names(void) {
+  TEST_ASSERT_EQUAL_STRING("", capabilityName(Capability::kOther));
+  TEST_ASSERT_EQUAL(Capability::kOther, capabilityFromName(S("LASER")));
+  Verb verb;
+  TEST_ASSERT_FALSE(verbFromName(S("WIGGLE"), verb));
+  TEST_ASSERT_EQUAL_STRING("", servoStateName(ServoState::kUnknown));
+  TEST_ASSERT_EQUAL(ServoState::kFault, servoStateFromName(S("fault")));
+  TEST_ASSERT_EQUAL_STRING("", errorReasonName(ErrorReason::kOther));
+  TEST_ASSERT_EQUAL(ErrorReason::kOther, errorReasonFromName(S("busy")));
+  TEST_ASSERT_EQUAL(ErrorReason::kStorage, errorReasonFromName(S("storage")));
+}
+
+void test_checksum(void) {
+  TEST_ASSERT_EQUAL_HEX8(0xF4, crc8("123456789", 9));
+  size_t body = 0;
+  const char valid[] = "123456789*F4";
+  TEST_ASSERT_EQUAL(ChecksumStatus::kValid, checkChecksum(valid, strlen(valid), body));
+  TEST_ASSERT_EQUAL(9, body);
+  const char absent[] = "CAPI,*,WHO?,7";
+  TEST_ASSERT_EQUAL(ChecksumStatus::kAbsent, checkChecksum(absent, strlen(absent), body));
+  TEST_ASSERT_EQUAL(strlen(absent), body);
+  TEST_ASSERT_EQUAL(ChecksumStatus::kAbsent, checkChecksum("ab", 2, body));
+  const char wrong[] = "123456789*F5";
+  TEST_ASSERT_EQUAL(ChecksumStatus::kInvalid, checkChecksum(wrong, strlen(wrong), body));
+  const char lower[] = "123456789*f4";
+  TEST_ASSERT_EQUAL(ChecksumStatus::kInvalid, checkChecksum(lower, strlen(lower), body));
+  const char notHex[] = "123456789*4G";
+  TEST_ASSERT_EQUAL(ChecksumStatus::kInvalid, checkChecksum(notHex, strlen(notHex), body));
+  char out[4] = {0};
+  writeChecksum("123456789", 9, out);
+  TEST_ASSERT_EQUAL_STRING("*F4", out);
+}
+
+void test_line_writer(void) {
+  char buffer[kReplyBufferSize];
+  LineWriter line(buffer, sizeof(buffer), kMaxReplyLength, false);
+  line.field("B");
+  line.hex(0);
+  line.hex(0xABCDEF01);
+  line.number(0);
+  line.optionalNumber(false, 7);
+  line.freeText(Span::of("a, b * c"));
+  size_t length = line.finish();
+  TEST_ASSERT_EQUAL(strlen(buffer), length);
+  TEST_ASSERT_EQUAL_STRING_LEN("CAPI,B,0,ABCDEF01,0,,a, b * c*", buffer, length - 2);
+
+  // A comma inside a field, or `*` inside a request's text field.
+  LineWriter comma(buffer, sizeof(buffer), kMaxReplyLength, false);
+  comma.field("a,b");
+  TEST_ASSERT_EQUAL(0, comma.finish());
+  LineWriter star(buffer, sizeof(buffer), kMaxRequestLength, true);
+  star.field("a*b");
+  TEST_ASSERT_EQUAL(0, star.finish());
+  LineWriter wholeStar(buffer, sizeof(buffer), kMaxRequestLength, true);
+  wholeStar.field("*");
+  TEST_ASSERT_NOT_EQUAL(0, wholeStar.finish());
+  LineWriter unprintable(buffer, sizeof(buffer), kMaxReplyLength, false);
+  unprintable.freeText(Span::of("a\tb"));
+  TEST_ASSERT_EQUAL(0, unprintable.finish());
+  LineWriter failed(buffer, sizeof(buffer), kMaxReplyLength, false);
+  failed.fail();
+  TEST_ASSERT_EQUAL(0, failed.finish());
+
+  // Exactly at the line limit, then one over.
+  char request[kRequestBufferSize];
+  char text[64];
+  memset(text, 'x', sizeof(text));
+  LineWriter full(request, sizeof(request), kMaxRequestLength, true);
+  full.field(Span::of(text, kMaxRequestLength - 4 - 1 - 3));
+  TEST_ASSERT_EQUAL(kMaxRequestLength, full.finish());
+  LineWriter over(request, sizeof(request), kMaxRequestLength, true);
+  over.field(Span::of(text, kMaxRequestLength - 4 - 1 - 3 + 1));
+  TEST_ASSERT_EQUAL(0, over.finish());
+
+  // A buffer smaller than the line limit, and one too small for anything.
+  char small[12];
+  LineWriter tight(small, sizeof(small), kMaxReplyLength, false);
+  tight.field("AB");
+  TEST_ASSERT_EQUAL(10, tight.finish());
+  LineWriter tooTight(small, sizeof(small), kMaxReplyLength, false);
+  tooTight.field("ABCD");
+  TEST_ASSERT_EQUAL(0, tooTight.finish());
+  LineWriter tiny(small, 3, kMaxReplyLength, false);
+  TEST_ASSERT_EQUAL(0, tiny.finish());
+}
+
+}  // namespace
+
+void setUp(void) {}
+void tearDown(void) {}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_span);
+  RUN_TEST(test_field_reader);
+  RUN_TEST(test_parse_decimal);
+  RUN_TEST(test_parse_hex);
+  RUN_TEST(test_validators);
+  RUN_TEST(test_names);
+  RUN_TEST(test_checksum);
+  RUN_TEST(test_line_writer);
+  return UNITY_END();
+}

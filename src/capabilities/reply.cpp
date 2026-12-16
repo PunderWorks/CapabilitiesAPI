@@ -1,0 +1,303 @@
+#include "capabilities/reply.h"
+
+#include <string.h>
+
+#include "capabilities/checksum.h"
+#include "capabilities/line_writer.h"
+
+namespace capabilities {
+
+namespace {
+
+const char kPrefix[] = "CAPI,";
+const size_t kPrefixLength = 5;
+
+// Field readers for replies. Each returns false when the field is missing or
+// malformed, which makes the client ignore the line.
+
+bool readText(FieldReader& fields, uint8_t min, uint8_t max, Span& out) {
+  return fields.next(out) && isValidText(out, min, max);
+}
+
+bool readNumber(FieldReader& fields, uint32_t min, uint32_t max, uint32_t& out) {
+  Span text;
+  return fields.next(text) && parseDecimal(text, max, out) == NumberStatus::kOk && out >= min;
+}
+
+template <typename T>
+bool readNumber(FieldReader& fields, uint32_t min, uint32_t max, T& out) {
+  uint32_t value = 0;
+  if (!readNumber(fields, min, max, value)) return false;
+  out = static_cast<T>(value);
+  return true;
+}
+
+// A number that may be left empty. A missing field counts as empty.
+template <typename T>
+bool readOptional(FieldReader& fields, uint32_t max, bool& present, T& out) {
+  Span text;
+  present = false;
+  if (!fields.next(text) || text.empty()) return true;
+  uint32_t value = 0;
+  if (parseDecimal(text, max, value) != NumberStatus::kOk) return false;
+  present = true;
+  out = static_cast<T>(value);
+  return true;
+}
+
+// `-` for no index, as OK and ERR write it.
+bool readEchoedIndex(FieldReader& fields, Reply& reply) {
+  Span text;
+  if (!fields.next(text)) return false;
+  if (text.equals("-")) return true;
+  uint32_t value = 0;
+  if (parseDecimal(text, kMaxIndex, value) != NumberStatus::kOk) return false;
+  reply.hasIndex = true;
+  reply.index = static_cast<uint8_t>(value);
+  return true;
+}
+
+// firmware_date: a reader treats anything but YYYY-MM-DD as empty.
+bool readDate(FieldReader& fields, Span& out) {
+  if (!fields.next(out)) return false;
+  if (!isValidDate(out)) out = Span::of(out.data, 0);
+  return true;
+}
+
+bool readHere(FieldReader& fields, Reply& reply) {
+  BoardInfo& info = reply.info;
+  return fields.next(reply.nonce) && isValidNonce(reply.nonce) &&
+         readNumber(fields, 1, 255, info.protocol) &&
+         readText(fields, 1, kMaxNameLength, info.name) &&
+         readText(fields, 1, kMaxFirmwareLength, info.firmware) && readDate(fields, info.firmwareDate) &&
+         readOptional(fields, 65535, info.hasConfigRev, info.configRev);
+}
+
+bool readHeader(FieldReader& fields, Reply& reply) {
+  BoardInfo& info = reply.info;
+  Span dirty;
+  if (!(readNumber(fields, 1, 255, info.protocol) &&
+        readText(fields, 1, kMaxBoardTypeLength, info.boardType) &&
+        readText(fields, 1, kMaxFirmwareLength, info.firmware) && readDate(fields, info.firmwareDate) &&
+        readOptional(fields, 65535, info.hasConfigRev, info.configRev) && fields.next(dirty))) {
+    return false;
+  }
+  if (!dirty.equals("0") && !dirty.equals("1")) return false;
+  info.dirty = dirty.equals("1");
+  return readText(fields, 1, kMaxNameLength, info.name);
+}
+
+bool readDescription(FieldReader& fields, Reply& reply) {
+  if (reply.capability != Capability::kCaps) {
+    if (!readNumber(fields, 0, kMaxIndex, reply.index)) return false;
+    reply.hasIndex = true;
+  }
+  if (!fields.rest(reply.text)) reply.text = Span();
+  return reply.text.size <= kMaxDescriptionLength;
+}
+
+bool readCapability(FieldReader& fields, Reply& reply) {
+  CapabilityEntry& entry = reply.entry;
+  return fields.next(entry.name) && isValidCapabilityName(entry.name) &&
+         readNumber(fields, 1, 255, entry.version) &&
+         readOptional(fields, kMaxIndex, entry.hasCount, entry.count);
+}
+
+bool readServo(FieldReader& fields, ServoRecord& servo) {
+  Span mask;
+  if (!(readNumber(fields, 0, kMaxIndex, servo.index) && fields.next(servo.channel) &&
+        isValidChannel(servo.channel) && fields.next(servo.group) && isValidGroup(servo.group) &&
+        fields.next(mask) && parseHex(mask, servo.legacyMask) && fields.next(servo.flags) &&
+        isValidFlags(servo.flags) && readNumber(fields, 0, 65535, servo.closedUs) &&
+        readNumber(fields, 0, 65535, servo.openUs) && readNumber(fields, 0, 65535, servo.speedMs) &&
+        readOptional(fields, 255, servo.hasAccel, servo.accel))) {
+    return false;
+  }
+  Span state;
+  if (!fields.next(state) || state.empty()) return false;
+  servo.state = servoStateFromName(state);  // a state this library doesn't know reads as unknown
+  return fields.next(servo.label) && isValidLabel(servo.label);
+}
+
+bool readCommand(FieldReader& fields, CommandRecord& command) {
+  return readNumber(fields, 0, kMaxIndex, command.index) &&
+         readOptional(fields, 65535, command.hasDuration, command.durationMs) &&
+         readText(fields, 1, kMaxCommandLength, command.command);
+}
+
+bool readBody(FieldReader& fields, Reply& reply) {
+  bool caps = reply.capability == Capability::kCaps;
+  switch (reply.kind) {
+    case ReplyKind::kHere:
+      return caps && readHere(fields, reply);
+    case ReplyKind::kHeader:
+      return caps && readHeader(fields, reply);
+    case ReplyKind::kCapability:
+      return caps && readCapability(fields, reply);
+    case ReplyKind::kDescription:
+      return readDescription(fields, reply);
+    case ReplyKind::kRecord:
+      if (reply.capability == Capability::kServo) return readServo(fields, reply.servo);
+      if (reply.capability == Capability::kCmd) return readCommand(fields, reply.command);
+      return false;
+    case ReplyKind::kOk:
+      return fields.next(reply.verb) && readEchoedIndex(fields, reply);
+    case ReplyKind::kError:
+      if (!(fields.next(reply.verb) && readEchoedIndex(fields, reply) &&
+            fields.next(reply.reasonName) && !reply.reasonName.empty())) {
+        return false;
+      }
+      reply.reason = errorReasonFromName(reply.reasonName);
+      return true;
+    case ReplyKind::kEnd:
+      return true;
+  }
+  return false;
+}
+
+// Formatting.
+
+void writeDate(LineWriter& line, Span date) {
+  if (!date.empty() && !isValidDate(date)) line.fail();
+  line.field(date);
+}
+
+void writeText(LineWriter& line, Span text, uint8_t min, uint8_t max) {
+  if (!isValidText(text, min, max)) line.fail();
+  line.field(text);
+}
+
+void writeEchoedIndex(LineWriter& line, const Reply& reply) {
+  if (reply.hasIndex && reply.index <= kMaxIndex) {
+    line.number(reply.index);
+  } else {
+    line.field("-");
+  }
+}
+
+void writeServo(LineWriter& line, const ServoRecord& servo) {
+  if (servo.index > kMaxIndex || !isValidChannel(servo.channel) || !isValidGroup(servo.group) ||
+      !isValidFlags(servo.flags) || !isValidLabel(servo.label) ||
+      servo.state == ServoState::kUnknown) {
+    line.fail();
+  }
+  line.number(servo.index);
+  line.field(servo.channel);
+  line.field(servo.group);
+  line.hex(servo.legacyMask);
+  line.field(servo.flags);
+  line.number(servo.closedUs);
+  line.number(servo.openUs);
+  line.number(servo.speedMs);
+  line.optionalNumber(servo.hasAccel, servo.accel);
+  line.field(servoStateName(servo.state));
+  line.field(servo.label);
+}
+
+void writeBody(LineWriter& line, const Reply& reply) {
+  const BoardInfo& info = reply.info;
+  bool caps = reply.capability == Capability::kCaps;
+  switch (reply.kind) {
+    case ReplyKind::kHere:
+      if (!caps || !isValidNonce(reply.nonce) || info.protocol == 0) line.fail();
+      line.field(reply.nonce);
+      line.number(info.protocol);
+      writeText(line, info.name, 1, kMaxNameLength);
+      writeText(line, info.firmware, 1, kMaxFirmwareLength);
+      writeDate(line, info.firmwareDate);
+      line.optionalNumber(info.hasConfigRev, info.configRev);
+      return;
+    case ReplyKind::kHeader:
+      if (!caps || info.protocol == 0) line.fail();
+      line.number(info.protocol);
+      writeText(line, info.boardType, 1, kMaxBoardTypeLength);
+      writeText(line, info.firmware, 1, kMaxFirmwareLength);
+      writeDate(line, info.firmwareDate);
+      line.optionalNumber(info.hasConfigRev, info.configRev);
+      line.number(info.dirty ? 1 : 0);
+      writeText(line, info.name, 1, kMaxNameLength);
+      return;
+    case ReplyKind::kCapability:
+      if (!caps || !isValidCapabilityName(reply.entry.name) || reply.entry.version == 0 ||
+          (reply.entry.hasCount && reply.entry.count > kMaxIndex)) {
+        line.fail();
+      }
+      line.field(reply.entry.name);
+      line.number(reply.entry.version);
+      if (reply.entry.hasCount) line.number(reply.entry.count);
+      return;
+    case ReplyKind::kDescription:
+      if (reply.text.size > kMaxDescriptionLength) line.fail();
+      if (!caps) {
+        if (!reply.hasIndex || reply.index > kMaxIndex) line.fail();
+        line.number(reply.index);
+      }
+      line.freeText(reply.text);
+      return;
+    case ReplyKind::kRecord:
+      if (reply.capability == Capability::kServo) {
+        writeServo(line, reply.servo);
+      } else if (reply.capability == Capability::kCmd) {
+        const CommandRecord& command = reply.command;
+        if (command.index > kMaxIndex) line.fail();
+        line.number(command.index);
+        line.optionalNumber(command.hasDuration, command.durationMs);
+        writeText(line, command.command, 1, kMaxCommandLength);
+      } else {
+        line.fail();
+      }
+      return;
+    case ReplyKind::kOk:
+    case ReplyKind::kError:
+      line.field(reply.verb);
+      writeEchoedIndex(line, reply);
+      if (reply.kind == ReplyKind::kError) {
+        Span reason = reply.reason == ErrorReason::kOther ? reply.reasonName
+                                                          : Span::of(errorReasonName(reply.reason));
+        if (reason.empty()) line.fail();
+        line.field(reason);
+      }
+      return;
+    case ReplyKind::kEnd:
+      return;
+  }
+  line.fail();
+}
+
+}  // namespace
+
+bool parseReply(const char* line, size_t size, Reply& reply) {
+  reply = Reply();
+  if (size > kMaxReplyLength || !isPrintable(line, size)) return false;
+  size_t bodySize = 0;
+  if (checkChecksum(line, size, bodySize) != ChecksumStatus::kValid) return false;
+  if (bodySize < kPrefixLength || memcmp(line, kPrefix, kPrefixLength) != 0) return false;
+
+  FieldReader fields(line + kPrefixLength, bodySize - kPrefixLength);
+  Span kind;
+  if (!(fields.next(reply.board) && isValidBoardId(reply.board) &&
+        fields.next(reply.capabilityName) && fields.next(kind))) {
+    return false;
+  }
+  reply.capability = capabilityFromName(reply.capabilityName);
+  if (reply.capability == Capability::kOther) return false;
+  if (!replyKindFromName(kind, reply.kind)) return false;
+  if (!readBody(fields, reply)) return false;
+  reply.extraFields = fields.skipRemaining();
+  return true;
+}
+
+size_t formatReply(const Reply& reply, char* buffer, size_t bufferSize) {
+  LineWriter line(buffer, bufferSize, kMaxReplyLength, false);
+  if (!isValidBoardId(reply.board)) line.fail();
+  line.field(reply.board);
+  Span capability = reply.capabilityName.empty() ? Span::of(capabilityName(reply.capability))
+                                                 : reply.capabilityName;
+  if (capability.empty()) line.fail();
+  line.field(capability);
+  line.field(replyKindName(reply.kind));
+  writeBody(line, reply);
+  return line.finish();
+}
+
+}  // namespace capabilities

@@ -9,7 +9,7 @@ and a C++ library for ESP32 and Arduino boards; it has no hardware of its own.
 
 ## Status
 
-**Spec agreed, implementation next.**
+**Spec agreed. The C++ line parser and formatter are done. The board and client side are next.**
 
 | Document | Contents |
 |---|---|
@@ -47,13 +47,33 @@ Install the repository as a library (Sketch → Include Library → Add .ZIP Lib
 ```cpp
 #include <CapabilitiesAPI.h>
 
-void setup() {
-  Serial.begin(115200);
-  Serial.println(capabilities::kSchemaVersion.major);
-}
+using namespace capabilities;
+
+// A board reads a request line...
+Request request;
+RequestStatus status = parseRequest(line, length, "BOARDA", kServoCapability, request);
+
+// ...and writes its reply, with the checksum, into a buffer.
+char out[kReplyBufferSize];
+size_t outLength = formatReply(reply, out, sizeof(out));
 ```
 
-[examples/print_version](examples/print_version) is a complete sketch.
+[examples/answer_roll_call](examples/answer_roll_call) is a complete sketch: a board that answers
+the roll call and discovery.
+
+### The C++ library
+
+The library reads and writes CAPI lines. It uses no heap: a parsed line's text fields are spans
+into the caller's buffer.
+
+| Function | For |
+|---|---|
+| `parseRequest`, `formatReply` | Boards: read a request, write the reply |
+| `formatRequest`, `parseReply` | Clients: write a request, read the replies |
+| `LineWriter` | Building a line field by field, with its checksum |
+| `crc8`, `checkChecksum`, `writeChecksum` | The `*HH` checksum on its own |
+
+A board's request handling and a client's discovery come in a later release, with the CAN adapter.
 
 ## Development
 
@@ -67,7 +87,7 @@ pio test -e native
 scripts/coverage.sh --fail-under 80
 
 # Compile the example for a board, as CI does
-pio ci examples/print_version --lib . --board uno
+pio ci examples/answer_roll_call --lib . --board uno
 ```
 
 ## Repository layout
