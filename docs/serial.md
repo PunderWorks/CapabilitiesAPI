@@ -318,10 +318,10 @@ For `SET`, the reply's verb is `SET` and its index is `n`.
 - Formatters omit trailing `,L` when easing is linear so default moves stay compact.
 
 **MOVES validation order:**
-1. If the board's stop/e-stop holds motion → `ERR,MOVES,-,stopped`.
-2. If any set bit `i` in `mask` is `>= servoCount` → `ERR,MOVES,-,index`.
-3. If any set bit `i` refers to a managed (`M`) servo → `ERR,MOVES,-,managed`.
-4. For µs targets: if target is outside `[closed_us, open_us]` for any targeted servo → `ERR,MOVES,-,range`.
+1. If any set bit `i` in `mask` is `>= servoCount` → `ERR,MOVES,-,index`.
+2. If any set bit `i` refers to a managed (`M`) servo → `ERR,MOVES,-,managed`.
+3. For µs targets: if target is outside `[closed_us, open_us]` for any targeted servo → `ERR,MOVES,-,range`.
+4. If the board's stop/e-stop holds motion → `ERR,MOVES,-,stopped`.
 
 ### Records
 

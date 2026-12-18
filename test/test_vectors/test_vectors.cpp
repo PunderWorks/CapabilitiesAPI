@@ -235,7 +235,15 @@ void test_requests(void) {
         renderRequest(again, reread);
         TEST_ASSERT_EQUAL_STRING_MESSAGE(c.expected, reread.render(), where);
         // Canonical formatting omits explicit default `,L`.
-        if (strstr(expected, ",L*") == nullptr) {
+        const char* explicitLinear = strstr(expected, ",L*");
+        if (explicitLinear != nullptr) {
+          char canonical[kRequestBufferSize + 3];
+          size_t prefixLen = static_cast<size_t>(explicitLinear - expected);
+          memcpy(canonical, expected, prefixLen);
+          writeChecksum(canonical, prefixLen, canonical + prefixLen);
+          canonical[prefixLen + 3] = '\0';
+          TEST_ASSERT_EQUAL_STRING_MESSAGE(canonical, formatted, where);
+        } else {
           TEST_ASSERT_EQUAL_STRING_MESSAGE(expected, formatted, where);
         }
         break;

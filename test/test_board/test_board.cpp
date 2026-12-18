@@ -299,8 +299,6 @@ void test_moves(void) {
 
 class RecordingServos : public FakeServos {
  public:
-  uint32_t lastMask = 0;
-  int moveServosCalls = 0;
   uint16_t seenUs[3] = {0, 0, 0};
 
   Result moveServo(uint8_t index, const ServoMove& move) override {
