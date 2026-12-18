@@ -272,6 +272,13 @@ void test_moves(void) {
   TEST_ASSERT_EQUAL(25, fake.lastMove.percentValue);
   TEST_ASSERT_TRUE(fake.lastMove.hasMs);
   TEST_ASSERT_EQUAL(300, fake.lastMove.ms);
+  TEST_ASSERT_EQUAL(MoveEasing::kLinear, fake.lastMove.easing);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,MOVE,0", ask(board, "CAPI,BOARDA,SERVO,MOVE,0,50%,,O"));
+  TEST_ASSERT_FALSE(fake.lastMove.hasMs);
+  TEST_ASSERT_EQUAL(MoveEasing::kEaseOut, fake.lastMove.easing);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,MOVE,0", ask(board, "CAPI,BOARDA,SERVO,MOVE,0,50%,130,B"));
+  TEST_ASSERT_EQUAL(130, fake.lastMove.ms);
+  TEST_ASSERT_EQUAL(MoveEasing::kBounceOut, fake.lastMove.easing);
   // Servo 2 is mounted the other way round: closed 2100, open 900.
   ask(board, "CAPI,BOARDA,SERVO,MOVE,2,100%");
   TEST_ASSERT_EQUAL(900, fake.lastMove.us);
@@ -288,6 +295,83 @@ void test_moves(void) {
   TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,HOME,-,stopped", ask(board, "CAPI,BOARDA,SERVO,HOME"));
   fake.nextResult = Result::success();
   TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,RELAX,-", ask(board, "CAPI,BOARDA,SERVO,RELAX,*"));
+}
+
+class RecordingServos : public FakeServos {
+ public:
+  uint32_t lastMask = 0;
+  int moveServosCalls = 0;
+  uint16_t seenUs[3] = {0, 0, 0};
+
+  Result moveServo(uint8_t index, const ServoMove& move) override {
+    seenUs[index] = move.us;
+    return FakeServos::moveServo(index, move);
+  }
+};
+
+class BatchServos : public FakeServos {
+ public:
+  uint32_t lastMask = 0;
+  int moveServosCalls = 0;
+  ServoMove lastBatchMove = ServoMove();
+
+  Result moveServos(uint32_t mask, const ServoMove& move) override {
+    lastMask = mask;
+    lastBatchMove = move;
+    ++moveServosCalls;
+    return nextResult;
+  }
+};
+
+void test_moves_batch(void) {
+  // Default ServoHandler::moveServos fallback converts % per servo.
+  RecordingServos fallback;
+  Board board(description("", 0), &fallback, nullptr, 0);
+  // Mask 5 = servos 0 (1000..2000) and 2 (2100..900, reversed).
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,MOVES,-", ask(board, "CAPI,BOARDA,SERVO,MOVES,5,100%,,IO"));
+  TEST_ASSERT_EQUAL(2, fallback.calls);
+  TEST_ASSERT_EQUAL(2000, fallback.seenUs[0]);
+  TEST_ASSERT_EQUAL(900, fallback.seenUs[2]);
+  TEST_ASSERT_EQUAL(MoveEasing::kEaseInOut, fallback.lastMove.easing);
+  // Shared µs target valid for both ends.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,MOVES,-", ask(board, "CAPI,BOARDA,SERVO,MOVES,5,1500,200,I"));
+  TEST_ASSERT_EQUAL(1500, fallback.seenUs[0]);
+  TEST_ASSERT_EQUAL(1500, fallback.seenUs[2]);
+  TEST_ASSERT_EQUAL(MoveEasing::kEaseIn, fallback.lastMove.easing);
+  // Validation order & atomicity: no moveServo call when any check fails.
+  int calls = fallback.calls;
+  // Bit 3 is out of range (servoCount == 3) and bit 1 is managed -> index wins.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVES,-,index", ask(board, "CAPI,BOARDA,SERVO,MOVES,A,50%"));
+  // Bit 1 is managed and 899 is out of range for servo 2 -> managed wins.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVES,-,managed", ask(board, "CAPI,BOARDA,SERVO,MOVES,6,899"));
+  // 950 is valid for servo 2 (2100..900) but out of range for servo 0 (1000..2000) -> range.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVES,-,range", ask(board, "CAPI,BOARDA,SERVO,MOVES,5,950"));
+  TEST_ASSERT_EQUAL(calls, fallback.calls);
+  // Default fallback stops on first error and returns it.
+  fallback.nextResult = Result::failure(ErrorReason::kStopped);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVES,-,stopped", ask(board, "CAPI,BOARDA,SERVO,MOVES,5,50%"));
+  TEST_ASSERT_EQUAL(calls + 1, fallback.calls);
+
+  // Custom moveServos override receives one call with the full mask.
+  BatchServos batch;
+  Board batchBoard(description("", 0), &batch, nullptr, 0);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,OK,MOVES,-",
+                           ask(batchBoard, "CAPI,BOARDA,SERVO,MOVES,5,75%,130,B"));
+  TEST_ASSERT_EQUAL(1, batch.moveServosCalls);
+  TEST_ASSERT_EQUAL_HEX32(0x5, batch.lastMask);
+  TEST_ASSERT_TRUE(batch.lastBatchMove.percent);
+  TEST_ASSERT_EQUAL(75, batch.lastBatchMove.percentValue);
+  TEST_ASSERT_EQUAL(0, batch.lastBatchMove.us);
+  TEST_ASSERT_TRUE(batch.lastBatchMove.hasMs);
+  TEST_ASSERT_EQUAL(130, batch.lastBatchMove.ms);
+  TEST_ASSERT_EQUAL(MoveEasing::kBounceOut, batch.lastBatchMove.easing);
+  // Write-once on CAN: lineIndex == 1 does not run moveServos again.
+  TEST_ASSERT_EQUAL_STRING("-", ask(batchBoard, "CAPI,BOARDA,SERVO,MOVES,5,50%", 1));
+  TEST_ASSERT_EQUAL(1, batch.moveServosCalls);
+  // Handler refusal propagates.
+  batch.nextResult = Result::failure(ErrorReason::kStopped);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,ERR,MOVES,-,stopped",
+                           ask(batchBoard, "CAPI,BOARDA,SERVO,MOVES,5,50%"));
 }
 
 void test_servo_math(void) {
@@ -383,6 +467,7 @@ int main(int, char**) {
   RUN_TEST(test_list_commands);
   RUN_TEST(test_writes);
   RUN_TEST(test_moves);
+  RUN_TEST(test_moves_batch);
   RUN_TEST(test_servo_math);
   RUN_TEST(test_unwritable_line);
   RUN_TEST(test_answer_line);

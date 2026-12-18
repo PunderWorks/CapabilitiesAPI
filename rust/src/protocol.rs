@@ -91,6 +91,8 @@ named! {
         Reset = "RESET",
         /// Move a servo.
         Move = "MOVE",
+        /// Move multiple servos identified by a 32-bit bitmask.
+        Moves = "MOVES",
         /// Move every servo to its closed position.
         Home = "HOME",
         /// Stop holding servos.
@@ -240,6 +242,24 @@ impl ServoState {
 }
 
 named! {
+    /// Easing curve for `MOVE` and `MOVES`.
+    #[derive(Default)]
+    MoveEasing {
+        /// Linear (default).
+        #[default]
+        Linear = "L",
+        /// Quadratic ease-in.
+        EaseIn = "I",
+        /// Quadratic ease-out.
+        EaseOut = "O",
+        /// Quadratic ease-in-out.
+        EaseInOut = "IO",
+        /// Bounce ease-out.
+        BounceOut = "B",
+    }
+}
+
+named! {
     /// Why a request couldn't be carried out.
     ErrorReason {
         /// An unknown capability, verb or field.
@@ -276,6 +296,13 @@ mod tests {
         for &field in ServoField::ALL {
             assert_eq!(ServoField::from_name(field.name()), Some(field));
         }
+        for &easing in MoveEasing::ALL {
+            assert_eq!(MoveEasing::from_name(easing.name()), Some(easing));
+        }
+        assert_eq!(MoveEasing::default(), MoveEasing::Linear);
+        assert_eq!(MoveEasing::from_name("o"), None);
+        assert_eq!(MoveEasing::from_name("X"), None);
+        assert_eq!(Verb::from_name("MOVES"), Some(Verb::Moves));
         for capability in [Capability::Caps, Capability::Servo, Capability::Cmd] {
             assert_eq!(Capability::from_name(capability.name()), Some(capability));
         }

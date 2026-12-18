@@ -6,11 +6,12 @@ namespace {
 
 const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD"};
 const char* const kVerbNames[] = {"WHO?", "CAPS?", "LIST?", "SET", "SAVE",
-                                  "RESET", "MOVE", "HOME", "RELAX"};
+                                  "RESET", "MOVE", "MOVES", "HOME", "RELAX"};
 const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP", "REC",
                                        "OK",   "ERR", "END",  "PREFIX"};
 const char* const kServoFieldNames[] = {"CLOSED", "OPEN", "SPEED", "ACCEL", "LABEL", "GROUP"};
 const char* const kServoStateNames[] = {"idle", "moving", "held", "fault"};
+const char* const kMoveEasingNames[] = {"L", "I", "O", "IO", "B"};
 const char* const kErrorReasonNames[] = {"unknown", "syntax",   "index",  "range",
                                          "managed", "readonly", "storage", "stopped"};
 
@@ -74,6 +75,14 @@ ServoState servoStateFromName(Span name) {
   ServoState state = ServoState::kUnknown;
   lookup(kServoStateNames, name, state);
   return state;
+}
+
+const char* moveEasingName(MoveEasing easing) {
+  return nameAt(kMoveEasingNames, static_cast<uint8_t>(easing));
+}
+
+bool moveEasingFromName(Span name, MoveEasing& easing) {
+  return lookup(kMoveEasingNames, name, easing);
 }
 
 const char* errorReasonName(ErrorReason reason) {

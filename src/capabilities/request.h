@@ -34,9 +34,11 @@ struct Request {
   uint16_t value;
   Span text;  // SET LABEL and GROUP
 
-  MoveUnit unit;  // MOVE
+  uint32_t mask;      // MOVES: non-zero bitmask, bit i = servo index i
+  MoveUnit unit;      // MOVE, MOVES
   bool hasMs;
   uint16_t ms;
+  MoveEasing easing;  // MOVE, MOVES (default kLinear)
 
   ErrorReason reason;  // when parsing gives RequestStatus::kError
 };

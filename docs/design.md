@@ -199,6 +199,20 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 - **Backstop:** clients should offer a manual re-read.
 - **Cost:** `HERE` grows to at most 108 characters, still one line.
 
+### Simultaneous masked moves (`MOVES`) and easing tokens
+
+- **Decision:** `SERVO` v1 gains a `MOVES` verb (`CAPI,<b>,SERVO,MOVES,<hexmask>,<target>[,<ms>[,<ease>]]`)
+  and an optional trailing `<ease>` token (`L`, `I`, `O`, `IO`, `B`) on both `MOVE` and `MOVES`.
+  Both are compatible changes: protocol and `SERVO` stay at version 1.
+- **Why:** multi-panel effects (such as dome openings or wiggles) need multiple servos to start in
+  one pass with zero skew and a single acknowledgement instead of N serial `MOVE` round trips.
+  Optional board-side easing lets boards that support curves run smooth transitions from one
+  command; boards with constant-speed drivers accept non-linear tokens and execute them linearly.
+- **Defaults:** `<ease>` defaults to `L` (linear) when omitted or empty, and formatters omit
+  trailing `,L` so existing `MOVE` lines stay unchanged.
+- **Cost:** worst-case `MOVE` grows from 41 to 44 chars and worst-case `MOVES` is 50 chars
+  (`49` with `100%`), both within the 63-character request limit.
+
 ### How the definition is written
 
 - **The definition:** a prose spec ([model.md](model.md), [serial.md](serial.md)) and shared test

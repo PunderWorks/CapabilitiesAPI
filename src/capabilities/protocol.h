@@ -49,7 +49,18 @@ enum class Capability : uint8_t { kCaps, kServo, kCmd, kOther };
 constexpr uint8_t kServoCapability = 1 << 0;
 constexpr uint8_t kCmdCapability = 1 << 1;
 
-enum class Verb : uint8_t { kWho, kCapsQuery, kList, kSet, kSave, kReset, kMove, kHome, kRelax };
+enum class Verb : uint8_t {
+  kWho,
+  kCapsQuery,
+  kList,
+  kSet,
+  kSave,
+  kReset,
+  kMove,
+  kMoves,
+  kHome,
+  kRelax
+};
 
 enum class ReplyKind : uint8_t {
   kHere,
@@ -66,6 +77,9 @@ enum class ReplyKind : uint8_t {
 enum class ServoField : uint8_t { kClosed, kOpen, kSpeed, kAccel, kLabel, kGroup };
 
 enum class ServoState : uint8_t { kIdle, kMoving, kHeld, kFault, kUnknown };
+
+// Easing curve for MOVE and MOVES. kLinear is the default (0).
+enum class MoveEasing : uint8_t { kLinear, kEaseIn, kEaseOut, kEaseInOut, kBounceOut };
 
 // kOther is a reason this library doesn't know, read from a newer board.
 enum class ErrorReason : uint8_t {
@@ -96,6 +110,9 @@ bool servoFieldFromName(Span name, ServoField& field);
 
 const char* servoStateName(ServoState state);
 ServoState servoStateFromName(Span name);  // kUnknown when unknown
+
+const char* moveEasingName(MoveEasing easing);
+bool moveEasingFromName(Span name, MoveEasing& easing);
 
 const char* errorReasonName(ErrorReason reason);
 ErrorReason errorReasonFromName(Span name);  // kOther when unknown

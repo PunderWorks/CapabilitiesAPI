@@ -28,10 +28,25 @@ uint16_t highEnd(const ServoRecord& servo) {
 
 bool isWrite(Verb verb) {
   return verb == Verb::kSet || verb == Verb::kSave || verb == Verb::kReset ||
-         verb == Verb::kMove || verb == Verb::kHome || verb == Verb::kRelax;
+         verb == Verb::kMove || verb == Verb::kMoves || verb == Verb::kHome || verb == Verb::kRelax;
 }
 
 }  // namespace
+
+Result ServoHandler::moveServos(uint32_t mask, const ServoMove& move) {
+  for (uint8_t i = 0; i < 32; ++i) {
+    if ((mask & (static_cast<uint32_t>(1) << i)) == 0) continue;
+    ServoMove single = move;
+    if (move.percent) {
+      ServoRecord servo = ServoRecord();
+      servoRecord(i, servo);
+      single.us = percentToUs(servo, move.percentValue);
+    }
+    Result r = moveServo(i, single);
+    if (!r.ok) return r;
+  }
+  return Result::success();
+}
 
 uint16_t percentToUs(const ServoRecord& servo, uint8_t percent) {
   int32_t closed = servo.closedUs;
@@ -298,6 +313,9 @@ Answer Board::servoWrite(const Request& request, char* out, size_t outSize) {
     case Verb::kMove:
       result = moveServo(request);
       break;
+    case Verb::kMoves:
+      result = moveServos(request);
+      break;
     case Verb::kHome:
       result = servos_->homeServos();
       break;
@@ -328,6 +346,7 @@ Result Board::moveServo(const Request& request) {
   ServoMove move = ServoMove();
   move.hasMs = request.hasMs;
   move.ms = request.ms;
+  move.easing = request.easing;
   if (request.unit == MoveUnit::kPercent) {
     move.percent = true;
     move.percentValue = static_cast<uint8_t>(request.value);
@@ -340,6 +359,42 @@ Result Board::moveServo(const Request& request) {
     move.us = request.value;
   }
   return servos_->moveServo(request.index, move);
+}
+
+Result Board::moveServos(const Request& request) {
+  if (request.mask == 0) return Result::failure(ErrorReason::kRange);
+  uint8_t count = servos_->servoCount();
+  if (count == 0 || (count < 32 && (request.mask >> count) != 0)) {
+    return Result::failure(ErrorReason::kIndex);
+  }
+  for (uint8_t i = 0; i < count && i < 32; ++i) {
+    if ((request.mask & (static_cast<uint32_t>(1) << i)) == 0) continue;
+    ServoRecord servo = ServoRecord();
+    servos_->servoRecord(i, servo);
+    if (servo.flags.contains('M')) return Result::failure(ErrorReason::kManaged);
+  }
+  if (request.unit == MoveUnit::kMicroseconds) {
+    for (uint8_t i = 0; i < count && i < 32; ++i) {
+      if ((request.mask & (static_cast<uint32_t>(1) << i)) == 0) continue;
+      ServoRecord servo = ServoRecord();
+      servos_->servoRecord(i, servo);
+      if (request.value < lowEnd(servo) || request.value > highEnd(servo)) {
+        return Result::failure(ErrorReason::kRange);
+      }
+    }
+  }
+  ServoMove move = ServoMove();
+  move.hasMs = request.hasMs;
+  move.ms = request.ms;
+  move.easing = request.easing;
+  if (request.unit == MoveUnit::kPercent) {
+    move.percent = true;
+    move.percentValue = static_cast<uint8_t>(request.value);
+    move.us = 0;
+  } else {
+    move.us = request.value;
+  }
+  return servos_->moveServos(request.mask, move);
 }
 
 }  // namespace capabilities

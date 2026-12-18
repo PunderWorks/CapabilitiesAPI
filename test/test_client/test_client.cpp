@@ -291,6 +291,23 @@ void test_requests(void) {
   TEST_ASSERT_TRUE(client.send(0, home, 2000));
   deliver(client, 1, "CAPI,BOARDA,SERVO,OK,HOME,-", 2010);
   TEST_ASSERT_EQUAL_STRING("line 0 OK|done 0 complete", events.take());
+
+  // MOVES with easing and empty ms.
+  Request moves = Request();
+  moves.capability = Capability::kServo;
+  moves.verb = Verb::kMoves;
+  moves.mask = 0x5;
+  moves.hasValue = true;
+  moves.unit = MoveUnit::kPercent;
+  moves.value = 100;
+  moves.easing = MoveEasing::kEaseOut;
+  TEST_ASSERT_TRUE(client.send(0, moves, 2100));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SERVO,MOVES,5,100%,,O", link.last());
+  deliver(client, 1, "CAPI,BOARDA,SERVO,OK,MOVES,-", 2110);
+  TEST_ASSERT_EQUAL_STRING("line 0 OK|done 0 complete", events.take());
+  TEST_ASSERT_TRUE(client.send(0, moves, 2200));
+  deliver(client, 1, "CAPI,BOARDA,SERVO,ERR,MOVES,-,stopped", 2210);
+  TEST_ASSERT_EQUAL_STRING("line 0 ERR|done 0 complete", events.take());
 }
 
 void test_protocol_and_capacity(void) {

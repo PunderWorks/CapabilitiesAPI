@@ -169,18 +169,36 @@ example, a Maestro speed is `|open_us − closed_us| × 1000 / speed_ms / 25`.
 | Set `label`, `group` | Changes the live value. Optional: a board may refuse (`readonly`) |
 | Save | Writes every live setting to the board's storage, and clears `dirty` |
 | Reset `n` or all | Restores the firmware defaults, live. Sets `dirty` |
-| Move `n` to a target | The target is a pulse width in µs between the two ends, or a percentage from closed (0 %) to open (100 %). An optional `ms` overrides `speed_ms` for this move |
+| Move `n` to a target | The target is a pulse width in µs between the two ends, or a percentage from closed (0 %) to open (100 %). An optional `ms` overrides `speed_ms` for this move, and an optional `easing` selects the easing curve (default `L`, linear) |
+| Moves `mask` to a target | Moves every servo whose bit is set in `mask` (non-zero 32-bit bitmask, bit `i` = servo index `i`, indices `0..31`) to the same pulse width in µs or percentage target, with optional `ms` and optional `easing` |
 | Home | Moves every servo that isn't managed to closed (0 %) |
 | Relax `n` or all | Stops the pulse. The state becomes `idle` |
+
+**Easing:** an optional trailing token on `MOVE` and `MOVES` (default `L` when omitted or empty):
+
+| Token | Meaning |
+|---|---|
+| `L` | Linear (default) |
+| `I` | Quadratic ease-in |
+| `O` | Quadratic ease-out |
+| `IO` | Quadratic ease-in-out |
+| `B` | Bounce ease-out |
+
+Boards without hardware easing support (for example constant-speed controllers such as a Pololu Maestro) accept non-linear easing tokens and execute the move linearly rather than returning an error.
 
 **Rules:**
 - SET changes only the live value, and Save writes it to storage. A client previews with Move and
   sends one Set when the user is done, never a Set on every slider step.
 - Any Set may be refused with `readonly`, for example on a board with no room to store it.
 - No move goes past `closed_us` or `open_us`. A µs target outside them gets `range`.
-- The newest command wins. A Move interrupts a sequence the board is running, and a board never
-  answers "busy".
-- While the board's own stop or emergency stop holds motion, it refuses Move and Home with
+- For `MOVES`, the board validates every targeted servo before moving any of them: a set bit
+  `>= servoCount` gets `index`, any targeted managed (`M`) servo gets `managed`, a µs target
+  outside `[closed_us, open_us]` for any targeted servo gets `range`, and a board whose stop holds
+  motion refuses with `stopped`. For a percentage `MOVES`, each servo converts the percentage
+  against its own `closed_us` and `open_us`.
+- The newest command wins. A Move or Moves interrupts a sequence the board is running, and a board
+  never answers "busy".
+- While the board's own stop or emergency stop holds motion, it refuses Move, Moves and Home with
   `stopped`. The refusal lasts until the stop is released on the board, so a client reports it
   rather than retrying. Relax and every Set still work. `stopped` is not `managed`: a managed
   servo is never moved by a client, while a stopped one moves again once the stop is released.
@@ -217,6 +235,5 @@ Operations: List every command, or command `n`.
 ## Out of scope for v1
 
 - Maestro subroutines.
-- Easing curves. A small enum may come later.
 - How an OTA update or a CAN firmware update is done.
 - Security or authentication on the link.
