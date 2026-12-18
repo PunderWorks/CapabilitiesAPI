@@ -2,11 +2,11 @@
 
 use crate::checksum::{ChecksumStatus, check_checksum};
 use crate::protocol::{
-    Capability, CapabilitySet, ErrorReason, MAX_INDEX, MAX_REQUEST_LENGTH, ServoField, Verb,
+    Capability, CapabilitySet, ErrorReason, MAX_INDEX, MAX_REQUEST_LENGTH, MoveEasing, ServoField, Verb,
 };
 use crate::text::{
     FieldReader, NumberError, is_printable, is_valid_board_id, is_valid_group, is_valid_label,
-    is_valid_nonce, parse_decimal,
+    is_valid_nonce, parse_decimal, parse_hex,
 };
 use crate::writer::LineWriter;
 
@@ -97,6 +97,19 @@ pub enum RequestBody<'a> {
         target: MoveTarget,
         /// How long the move takes, or `None` for the servo's speed.
         ms: Option<u16>,
+        /// Easing curve (defaults to [`MoveEasing::Linear`]).
+        easing: MoveEasing,
+    },
+    /// `MOVES`: move every servo selected by a non-zero 32-bit bitmask.
+    Moves {
+        /// Non-zero bitmask; bit `i` selects servo index `i` (`0..31`).
+        mask: u32,
+        /// Where to.
+        target: MoveTarget,
+        /// How long the move takes, or `None` for each servo's speed.
+        ms: Option<u16>,
+        /// Easing curve (defaults to [`MoveEasing::Linear`]).
+        easing: MoveEasing,
     },
     /// `HOME`: move every servo to its closed position.
     Home,
@@ -119,6 +132,7 @@ impl RequestBody<'_> {
             RequestBody::Save => Verb::Save,
             RequestBody::Reset { .. } => Verb::Reset,
             RequestBody::Move { .. } => Verb::Move,
+            RequestBody::Moves { .. } => Verb::Moves,
             RequestBody::Home => Verb::Home,
             RequestBody::Relax { .. } => Verb::Relax,
         }
@@ -257,11 +271,9 @@ fn read_set<'a>(fields: &mut FieldReader<'a>, seen: &mut Option<u8>) -> Result<R
     Ok(RequestBody::Set { index, setting })
 }
 
-fn read_move<'a>(
-    fields: &mut FieldReader<'a>,
-    seen: &mut Option<u8>,
-) -> Result<RequestBody<'a>, ErrorReason> {
-    let index = read_item(fields.next(), seen)?;
+fn read_move_params(
+    fields: &mut FieldReader<'_>,
+) -> Result<(MoveTarget, Option<u16>, MoveEasing), ErrorReason> {
     let target = match fields.next() {
         None | Some("") => return Err(ErrorReason::Syntax),
         Some(text) => match text.strip_suffix('%') {
@@ -273,7 +285,62 @@ fn read_move<'a>(
         None | Some("") => None,
         text => Some(narrow(read_number(text, 65535)?)),
     };
-    Ok(RequestBody::Move { index, target, ms })
+    let easing = match fields.next() {
+        None | Some("") => MoveEasing::Linear,
+        Some(text) => MoveEasing::from_name(text).ok_or(ErrorReason::Syntax)?,
+    };
+    Ok((target, ms, easing))
+}
+
+fn read_move<'a>(
+    fields: &mut FieldReader<'a>,
+    seen: &mut Option<u8>,
+) -> Result<RequestBody<'a>, ErrorReason> {
+    let index = read_item(fields.next(), seen)?;
+    let (target, ms, easing) = read_move_params(fields)?;
+    Ok(RequestBody::Move {
+        index,
+        target,
+        ms,
+        easing,
+    })
+}
+
+fn read_moves<'a>(fields: &mut FieldReader<'a>) -> Result<RequestBody<'a>, ErrorReason> {
+    let mask = parse_hex(fields.next().ok_or(ErrorReason::Syntax)?).ok_or(ErrorReason::Syntax)?;
+    if mask == 0 {
+        return Err(ErrorReason::Range);
+    }
+    let (target, ms, easing) = read_move_params(fields)?;
+    Ok(RequestBody::Moves {
+        mask,
+        target,
+        ms,
+        easing,
+    })
+}
+
+fn write_move_params(
+    line: &mut LineWriter,
+    target: MoveTarget,
+    ms: Option<u16>,
+    easing: MoveEasing,
+) -> Option<()> {
+    match target {
+        MoveTarget::Microseconds(us) => line.number(u32::from(us)),
+        MoveTarget::Percent(percent) if percent <= 100 => {
+            line.number(u32::from(percent));
+            line.append(b'%');
+        }
+        MoveTarget::Percent(_) => return None,
+    }
+    if easing != MoveEasing::Linear {
+        line.optional_number(ms.map(u32::from));
+        line.field(easing.name());
+    } else if let Some(ms) = ms {
+        line.number(u32::from(ms));
+    }
+    Some(())
 }
 
 fn read_servo<'a>(
@@ -293,6 +360,7 @@ fn read_servo<'a>(
             index: read_index(fields.next(), seen)?,
         }),
         Verb::Move => read_move(fields, seen),
+        Verb::Moves => read_moves(fields),
         Verb::Who | Verb::CapsQuery => Err(ErrorReason::Unknown),
     }
 }
@@ -430,19 +498,26 @@ pub fn format_request(request: &Request, buffer: &mut [u8]) -> Option<usize> {
                 ServoSetting::Label(_) | ServoSetting::Group(_) => return None,
             }
         }
-        RequestBody::Move { index, target, ms } => {
+        RequestBody::Move {
+            index,
+            target,
+            ms,
+            easing,
+        } => {
             write_item(&mut line, index)?;
-            match target {
-                MoveTarget::Microseconds(us) => line.number(u32::from(us)),
-                MoveTarget::Percent(percent) if percent <= 100 => {
-                    line.number(u32::from(percent));
-                    line.append(b'%');
-                }
-                MoveTarget::Percent(_) => return None,
+            write_move_params(&mut line, target, ms, easing)?;
+        }
+        RequestBody::Moves {
+            mask,
+            target,
+            ms,
+            easing,
+        } => {
+            if mask == 0 {
+                return None;
             }
-            if let Some(ms) = ms {
-                line.number(u32::from(ms));
-            }
+            line.hex(mask);
+            write_move_params(&mut line, target, ms, easing)?;
         }
         _ => {}
     }
@@ -502,6 +577,13 @@ mod tests {
             error("CAPI,BOARDA,SERVO,MOVE,1,1000,x").reason,
             ErrorReason::Syntax
         );
+        assert_eq!(
+            error("CAPI,BOARDA,SERVO,MOVE,1,1000,,Z").reason,
+            ErrorReason::Syntax
+        );
+        assert_eq!(error("CAPI,BOARDA,SERVO,MOVES").reason, ErrorReason::Syntax);
+        assert_eq!(error("CAPI,BOARDA,SERVO,MOVES,0,50%").reason, ErrorReason::Range);
+        assert_eq!(error("CAPI,BOARDA,CMD,MOVES,1,50%").reason, ErrorReason::Unknown);
         assert_eq!(error("CAPI,BOARDA,SERVO,RESET").reason, ErrorReason::Syntax);
         // A capability this board doesn't answer for.
         let servo_only = CapabilitySet {
@@ -598,6 +680,19 @@ mod tests {
                 index: 1,
                 target: MoveTarget::Percent(101),
                 ms: None,
+                easing: MoveEasing::Linear,
+            }),
+            servo(RequestBody::Moves {
+                mask: 0,
+                target: MoveTarget::Percent(50),
+                ms: None,
+                easing: MoveEasing::Linear,
+            }),
+            servo(RequestBody::Moves {
+                mask: 1,
+                target: MoveTarget::Percent(101),
+                ms: None,
+                easing: MoveEasing::EaseOut,
             }),
         ];
         for request in bad {

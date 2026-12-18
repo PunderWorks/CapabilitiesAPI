@@ -93,7 +93,20 @@ void test_worst_case_lengths(void) {
   move.value = 65535;
   move.hasMs = true;
   move.ms = 65535;
-  TEST_ASSERT_EQUAL(41, formatRequest(move, line, sizeof(line)));
+  move.easing = MoveEasing::kEaseInOut;
+  TEST_ASSERT_EQUAL(44, formatRequest(move, line, sizeof(line)));
+
+  Request moves = servoRequest(Verb::kMoves);
+  moves.mask = 0xFFFFFFFF;
+  moves.hasValue = true;
+  moves.value = 65535;
+  moves.hasMs = true;
+  moves.ms = 65535;
+  moves.easing = MoveEasing::kEaseInOut;
+  TEST_ASSERT_EQUAL(50, formatRequest(moves, line, sizeof(line)));
+  moves.unit = MoveUnit::kPercent;
+  moves.value = 100;
+  TEST_ASSERT_EQUAL(49, formatRequest(moves, line, sizeof(line)));
 
   Reply here = baseReply(Capability::kCaps, ReplyKind::kHere);
   here.nonce = S("ABCD");
@@ -191,9 +204,25 @@ void test_request_edges(void) {
   TEST_ASSERT_EQUAL(ErrorReason::kRange, r.reason);
   TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,MOVE,1,50%,x", r));
   TEST_ASSERT_EQUAL(ErrorReason::kSyntax, r.reason);
-  // An empty ms counts as none.
+  // An empty ms counts as none, and empty/explicit L easing defaults to linear.
   TEST_ASSERT_EQUAL(RequestStatus::kOk, parse("CAPI,BOARDA,SERVO,MOVE,1,50%,", r));
   TEST_ASSERT_FALSE(r.hasMs);
+  TEST_ASSERT_EQUAL(MoveEasing::kLinear, r.easing);
+  TEST_ASSERT_EQUAL(RequestStatus::kOk, parse("CAPI,BOARDA,SERVO,MOVE,1,50%,,", r));
+  TEST_ASSERT_FALSE(r.hasMs);
+  TEST_ASSERT_EQUAL(MoveEasing::kLinear, r.easing);
+  TEST_ASSERT_EQUAL(RequestStatus::kOk, parse("CAPI,BOARDA,SERVO,MOVE,1,50%,300,L,extra", r));
+  TEST_ASSERT_EQUAL(MoveEasing::kLinear, r.easing);
+  TEST_ASSERT_EQUAL(RequestStatus::kOk, parse("CAPI,BOARDA,SERVO,MOVES,0F,50%", r));
+  TEST_ASSERT_EQUAL_HEX32(0x0F, r.mask);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,MOVES", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kSyntax, r.reason);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,MOVES,,50%", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kSyntax, r.reason);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,SERVO,MOVES,0000,50%", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kRange, r.reason);
+  TEST_ASSERT_EQUAL(RequestStatus::kError, parse("CAPI,BOARDA,CMD,MOVES,1,50%", r));
+  TEST_ASSERT_EQUAL(ErrorReason::kUnknown, r.reason);
   // Not CAPI, empty, or unprintable.
   TEST_ASSERT_EQUAL(RequestStatus::kIgnore, parse("CAPX,BOARDA,CAPS?", r));
   TEST_ASSERT_EQUAL(RequestStatus::kIgnore, parse("CAPI", r));
@@ -259,6 +288,23 @@ void test_format_request_refusals(void) {
   move.unit = MoveUnit::kPercent;
   move.value = 101;
   TEST_ASSERT_EQUAL(0, formatRequest(move, line, sizeof(line)));
+  move.value = 50;
+  move.easing = static_cast<MoveEasing>(99);
+  TEST_ASSERT_EQUAL(0, formatRequest(move, line, sizeof(line)));
+
+  Request moves = servoRequest(Verb::kMoves);
+  moves.hasValue = true;
+  moves.unit = MoveUnit::kPercent;
+  moves.value = 50;
+  TEST_ASSERT_EQUAL(0, formatRequest(moves, line, sizeof(line)));  // mask 0
+  moves.mask = 0x5;
+  moves.hasIndex = true;
+  TEST_ASSERT_EQUAL(0, formatRequest(moves, line, sizeof(line)));  // index disallowed
+  moves.hasIndex = false;
+  moves.value = 101;
+  TEST_ASSERT_EQUAL(0, formatRequest(moves, line, sizeof(line)));  // percent > 100
+  moves.hasValue = false;
+  TEST_ASSERT_EQUAL(0, formatRequest(moves, line, sizeof(line)));  // no target
 }
 
 bool parseLine(const char* body, Reply& reply) {

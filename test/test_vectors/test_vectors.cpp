@@ -101,9 +101,13 @@ void renderRequest(const Request& r, Items& items) {
         break;
     }
   }
-  if (r.verb == Verb::kMove) {
+  if (r.verb == Verb::kMoves) {
+    items.number("mask", r.mask);
+  }
+  if (r.verb == Verb::kMove || r.verb == Verb::kMoves) {
     items.number(r.unit == MoveUnit::kPercent ? "target.percent" : "target.us", r.value);
     items.nullable("ms", r.hasMs, r.ms);
+    if (r.easing != MoveEasing::kLinear) items.raw("easing", moveEasingName(r.easing));
   }
 }
 
@@ -221,8 +225,19 @@ void test_requests(void) {
         char expected[kRequestBufferSize + 3];
         signedLine(c.line, expected, sizeof(expected));
         char formatted[kRequestBufferSize];
-        TEST_ASSERT_NOT_EQUAL_MESSAGE(0, formatRequest(request, formatted, sizeof(formatted)), where);
-        TEST_ASSERT_EQUAL_STRING_MESSAGE(expected, formatted, where);
+        size_t formattedLen = formatRequest(request, formatted, sizeof(formatted));
+        TEST_ASSERT_NOT_EQUAL_MESSAGE(0, formattedLen, where);
+        Request again;
+        TEST_ASSERT_EQUAL_MESSAGE(
+            RequestStatus::kOk, parseRequest(formatted, formattedLen, kBoardId, kCapabilities, again),
+            where);
+        Items reread;
+        renderRequest(again, reread);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(c.expected, reread.render(), where);
+        // Canonical formatting omits explicit default `,L`.
+        if (strstr(expected, ",L*") == nullptr) {
+          TEST_ASSERT_EQUAL_STRING_MESSAGE(expected, formatted, where);
+        }
         break;
       }
     }

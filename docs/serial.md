@@ -18,7 +18,7 @@ of this spec: every implementation must pass them.
 - **Fields:** separated by `,`. A field may be empty. No field contains a `,`, except the text
   field of a DESC line (below).
 - **Integers:** decimal without a sign or leading zeros (`0` itself is fine), except
-  `legacy_mask`, which is uppercase hex without `0x`.
+  `legacy_mask` and `MOVES`'s `<hexmask>`, which are uppercase hex without `0x`.
 - **Unknown lines:** any line that doesn't start with `CAPI,` is not part of this protocol, and both
   sides ignore it. Boards print status text on the same port, and other commands share the link.
 
@@ -293,16 +293,35 @@ as it does any kind it doesn't know.
 | `CAPI,<b>,SERVO,SET,<n>,GROUP,<group>` | Optional (`readonly`) |
 | `CAPI,<b>,SERVO,SAVE` | `OK,SAVE,-`, or `ERR,SAVE,-,storage` |
 | `CAPI,<b>,SERVO,RESET,<n or *>` | |
-| `CAPI,<b>,SERVO,MOVE,<n>,<target>[,<ms>]` | The target is a whole number of µs, or `NN%` (0–100). `ms` overrides `speed_ms` for this move |
+| `CAPI,<b>,SERVO,MOVE,<n>,<target>[,<ms>[,<ease>]]` | The target is a whole number of µs, or `NN%` (0–100). `ms` overrides `speed_ms` for this move; `ease` selects the easing curve (default `L`) |
+| `CAPI,<b>,SERVO,MOVES,<hexmask>,<target>[,<ms>[,<ease>]]` | Simultaneous masked move for servo bits `0..31`. Replies `OK,MOVES,-`, or `ERR,MOVES,-,<reason>` |
 | `CAPI,<b>,SERVO,HOME` | `OK,HOME,-`, or `ERR,HOME,-,stopped` while the board's stop holds motion |
 | `CAPI,<b>,SERVO,RELAX,<n or *>` | |
 
 For `SET`, the reply's verb is `SET` and its index is `n`.
 
-**A MOVE target:**
+**A MOVE / MOVES target:**
 - It ends in `%`: a percentage, 0–100. Anything above 100 gets `range`.
 - It is all digits: µs. A value outside `closed_us` and `open_us` gets `range`.
 - Anything else gets `syntax`.
+
+**A MOVES `<hexmask>`:**
+- 1–8 uppercase hex digits, no `0x` prefix (matching `legacy_mask`). Bit `i` selects servo index `i`
+  (`0..31`).
+- `0` gets `range`. Non-hex, lowercase hex, empty, or more than 8 digits gets `syntax`.
+
+**Optional `<ms>` and `<ease>`:**
+- `<ms>` is `0–65535`, and may be left empty when `<ease>` is supplied (for example
+  `MOVES,F00,100%,,O`).
+- `<ease>` is one of `L` (linear, default), `I` (ease-in), `O` (ease-out), `IO` (ease-in-out), or
+  `B` (bounce-out). Omitted or empty defaults to `L`. Any other token gets `syntax`.
+- Formatters omit trailing `,L` when easing is linear so default moves stay compact.
+
+**MOVES validation order:**
+1. If the board's stop/e-stop holds motion → `ERR,MOVES,-,stopped`.
+2. If any set bit `i` in `mask` is `>= servoCount` → `ERR,MOVES,-,index`.
+3. If any set bit `i` refers to a managed (`M`) servo → `ERR,MOVES,-,managed`.
+4. For µs targets: if target is outside `[closed_us, open_us]` for any targeted servo → `ERR,MOVES,-,range`.
 
 ### Records
 
@@ -346,7 +365,8 @@ With every field at its limit, the longest board id (6 characters) and the check
 |---|---|---|
 | `SERVO,SET,<n>,GROUP` request | 63 | 63 |
 | `SERVO,SET,<n>,LABEL` request | 59 | 63 |
-| `SERVO,MOVE` request, with `ms` | 41 | 63 |
+| `SERVO,MOVE` request, with `ms` and `ease` | 44 | 63 |
+| `SERVO,MOVES` request, with `ms` and `ease` | 50 | 63 |
 | `CAPS,HERE` reply, 4-character nonce | 108 | 179 |
 | `CAPS,HDR` reply | 121 | 179 |
 | `SERVO,REC` reply, with all 26 flag letters | 154 | 179 |
@@ -391,7 +411,7 @@ request is then 64 bytes, and a full reply 180 bytes (26 frames).
     on demand, so it keeps no state between calls.
   - Lines are built when asked for, so a `state` read on page 3 is the state at that moment.
 - **Writes run once:**
-  - A write (SET, SAVE, RESET, MOVE, HOME, RELAX) always has a one-line reply, so a client never
+  - A write (SET, SAVE, RESET, MOVE, MOVES, HOME, RELAX) always has a one-line reply, so a client never
     asks for it at a later index.
   - A board carries out a write only at index 0, and answers a write at any other index with an
     empty line, without carrying it out.

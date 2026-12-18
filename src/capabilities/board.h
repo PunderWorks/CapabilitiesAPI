@@ -27,13 +27,16 @@ struct Result {
   static Result failure(ErrorReason reason) { return Result{false, reason}; }
 };
 
-// A MOVE, after the board has checked it against the servo's two ends.
+// A MOVE or MOVES, after the board has checked it against the servo ends.
+// For MOVES with `percent` true, `us` is 0 and each servo computes its own
+// pulse width with percentToUs().
 struct ServoMove {
   uint16_t us;           // the target pulse width, between closed_us and open_us
   bool percent;          // the request gave a percentage
   uint8_t percentValue;  // 0-100, when `percent`
   bool hasMs;            // the request overrides speed_ms for this move
   uint16_t ms;
+  MoveEasing easing;     // MoveEasing::kLinear when omitted
 };
 
 // The board's servos. Implemented by the board's firmware.
@@ -50,6 +53,11 @@ class ServoHandler {
   virtual Result setServo(uint8_t index, const Request& request) = 0;
   // MOVE. A panel (flag P) runs its close or open action for 0 % and 100 %.
   virtual Result moveServo(uint8_t index, const ServoMove& move) = 0;
+  // MOVES: moves every servo whose bit is set in `mask` (bit i = servo i).
+  // For a percentage move, `move.us` is 0 and each servo converts
+  // `move.percentValue` against its own ends. The default calls moveServo()
+  // for each targeted servo in order.
+  virtual Result moveServos(uint32_t mask, const ServoMove& move);
   // HOME: moves every servo that isn't managed to closed.
   virtual Result homeServos() = 0;
   // RELAX and RESET take an index, or kAllItems for every servo.
@@ -144,6 +152,7 @@ class Board {
   Answer listCommands(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer servoWrite(const Request& request, char* out, size_t outSize);
   Result moveServo(const Request& request);
+  Result moveServos(const Request& request);
   uint8_t capabilityMask() const;
 
   BoardDescription description_;

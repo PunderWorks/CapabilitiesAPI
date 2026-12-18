@@ -3,8 +3,8 @@
 //! the expected fields, and formatting it gives the line back.
 
 use capabilities::{
-    CapabilitySet, Index, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH, MoveTarget, ParsedRequest, Reply, ReplyBody,
-    Request, RequestBody, RequestError, ServoSetting, ServoState, check_checksum, format_reply,
+    CapabilitySet, Index, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH, MoveEasing, MoveTarget, ParsedRequest, Reply,
+    ReplyBody, Request, RequestBody, RequestError, ServoSetting, ServoState, check_checksum, format_reply,
     format_request, parse_reply, parse_request, write_checksum,
 };
 use serde_json::Value;
@@ -85,12 +85,33 @@ fn render_request(request: &Request) -> String {
                 ServoSetting::Group(group) => items.raw("group", group),
             }
         }
-        RequestBody::Move { target, ms, .. } => {
+        RequestBody::Move {
+            target, ms, easing, ..
+        } => {
             match target {
                 MoveTarget::Microseconds(us) => items.raw("target.us", us),
                 MoveTarget::Percent(percent) => items.raw("target.percent", percent),
             }
             items.nullable("ms", ms);
+            if easing != MoveEasing::Linear {
+                items.raw("easing", easing.name());
+            }
+        }
+        RequestBody::Moves {
+            mask,
+            target,
+            ms,
+            easing,
+        } => {
+            items.raw("mask", mask);
+            match target {
+                MoveTarget::Microseconds(us) => items.raw("target.us", us),
+                MoveTarget::Percent(percent) => items.raw("target.percent", percent),
+            }
+            items.nullable("ms", ms);
+            if easing != MoveEasing::Linear {
+                items.raw("easing", easing.name());
+            }
         }
         _ => {}
     }
@@ -231,18 +252,21 @@ fn requests() {
             let ParsedRequest::Request(request) = parsed else {
                 panic!("{where_}: {parsed:?}")
             };
-            assert_eq!(
-                render_request(&request),
-                canonical(&case.json["expect"]),
-                "{where_}"
-            );
+            let expected = canonical(&case.json["expect"]);
+            assert_eq!(render_request(&request), expected, "{where_}");
             let mut buffer = [0u8; MAX_REQUEST_LENGTH];
             let length = format_request(&request, &mut buffer).unwrap_or_else(|| panic!("{where_}"));
-            assert_eq!(
-                std::str::from_utf8(&buffer[..length]).unwrap(),
-                signed(&case.line),
-                "{where_}"
-            );
+            let formatted = std::str::from_utf8(&buffer[..length]).unwrap();
+            let ParsedRequest::Request(again) = parse_request(&buffer[..length], BOARD_ID, CAPABILITIES)
+            else {
+                panic!("{where_}: formatted line failed to re-parse: {formatted}");
+            };
+            assert_eq!(render_request(&again), expected, "{where_}");
+            let signed_line = signed(&case.line);
+            // Canonical formatting omits explicit default `,L`.
+            if !signed_line.contains(",L*") {
+                assert_eq!(formatted, signed_line, "{where_}");
+            }
         }
         checked += 1;
     }

@@ -6,22 +6,29 @@
 //! link adapter reads request lines and sends what [`Board::answer`] returns.
 
 use crate::protocol::{
-    Capability, CapabilitySet, ErrorReason, MAX_INDEX, MAX_NONCE_LENGTH, MAX_PREFIXES, PROTOCOL_VERSION,
+    Capability, CapabilitySet, ErrorReason, MAX_INDEX, MAX_NONCE_LENGTH, MAX_PREFIXES, MoveEasing,
+    PROTOCOL_VERSION,
 };
 use crate::reply::{BoardInfo, CapabilityEntry, CommandRecord, Reply, ReplyBody, ServoRecord, format_reply};
 use crate::request::{Index, MoveTarget, ParsedRequest, Request, RequestBody, ServoSetting, parse_request};
 
 const CAPABILITY_VERSION: u8 = 1;
 
-/// A MOVE, after the board has checked it against the servo's two ends.
+/// A MOVE or MOVES, after the board has checked it against the servo ends.
+///
+/// For `MOVES` with `percent` set to `Some`, `us` is `0` and each servo
+/// computes its own pulse width with [`percent_to_us`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServoMove {
-    /// The target pulse width, between `closed_us` and `open_us`.
+    /// The target pulse width, between `closed_us` and `open_us` (or `0` for
+    /// a percentage `MOVES`).
     pub us: u16,
     /// The percentage the request gave, if it gave one (0-100).
     pub percent: Option<u8>,
     /// How long the move takes, when the request overrides `speed_ms`.
     pub ms: Option<u16>,
+    /// The easing curve (defaults to [`MoveEasing::Linear`]).
+    pub easing: MoveEasing,
 }
 
 /// The board's servos. Implemented by the board's firmware.
@@ -47,6 +54,29 @@ pub trait ServoHandler {
     /// The reason the ERR reply gives, e.g. [`ErrorReason::Stopped`] while
     /// the board's stop holds motion.
     fn move_servo(&mut self, index: u8, servo_move: ServoMove) -> Result<(), ErrorReason>;
+    /// MOVES: moves every servo whose bit is set in `mask` (bit `i` = servo
+    /// `i`). For a percentage move, `servo_move.us` is `0` and each servo
+    /// converts `percent` against its own ends. The default calls
+    /// [`move_servo`](Self::move_servo) for each targeted servo in order.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives, e.g. [`ErrorReason::Stopped`] while
+    /// the board's stop holds motion.
+    fn move_servos(&mut self, mask: u32, servo_move: ServoMove) -> Result<(), ErrorReason> {
+        for i in 0..32u8 {
+            if mask & (1u32 << i) == 0 {
+                continue;
+            }
+            let mut single = servo_move;
+            if let Some(percent) = servo_move.percent {
+                let servo = self.servo_record(i);
+                single.us = percent_to_us(&servo, percent);
+            }
+            self.move_servo(i, single)?;
+        }
+        Ok(())
+    }
     /// HOME: moves every servo that isn't managed to closed.
     ///
     /// # Errors
@@ -100,6 +130,9 @@ impl ServoHandler for NoServos {
     fn move_servo(&mut self, _: u8, _: ServoMove) -> Result<(), ErrorReason> {
         match *self {}
     }
+    fn move_servos(&mut self, _: u32, _: ServoMove) -> Result<(), ErrorReason> {
+        match *self {}
+    }
     fn home_servos(&mut self) -> Result<(), ErrorReason> {
         match *self {}
     }
@@ -140,6 +173,9 @@ impl<T: ServoHandler + ?Sized> ServoHandler for &mut T {
     }
     fn move_servo(&mut self, index: u8, servo_move: ServoMove) -> Result<(), ErrorReason> {
         (**self).move_servo(index, servo_move)
+    }
+    fn move_servos(&mut self, mask: u32, servo_move: ServoMove) -> Result<(), ErrorReason> {
+        (**self).move_servos(mask, servo_move)
     }
     fn home_servos(&mut self) -> Result<(), ErrorReason> {
         (**self).home_servos()
@@ -563,7 +599,12 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
                 }
                 servos.set_servo(index, setting).map(|()| true)
             }
-            RequestBody::Move { index, target, ms } => {
+            RequestBody::Move {
+                index,
+                target,
+                ms,
+                easing,
+            } => {
                 let servo = servos.servo_record(index);
                 if servo.flags.contains('M') {
                     return self.error(request, ErrorReason::Managed, out);
@@ -573,6 +614,7 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
                         us: percent_to_us(&servo, percent),
                         percent: Some(percent),
                         ms,
+                        easing,
                     },
                     // No move goes past either end.
                     MoveTarget::Microseconds(us) if (low_end(&servo)..=high_end(&servo)).contains(&us) => {
@@ -580,12 +622,19 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
                             us,
                             percent: None,
                             ms,
+                            easing,
                         }
                     }
                     MoveTarget::Microseconds(_) => return self.error(request, ErrorReason::Range, out),
                 };
                 servos.move_servo(index, servo_move).map(|()| false)
             }
+            RequestBody::Moves {
+                mask,
+                target,
+                ms,
+                easing,
+            } => move_servos(servos, mask, target, ms, easing).map(|()| false),
             RequestBody::Home => servos.home_servos().map(|()| false),
             RequestBody::Relax { index } => servos.relax_servos(index).map(|()| false),
             RequestBody::Reset { index } => servos.reset_servos(index).map(|()| true),
@@ -614,6 +663,57 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
             }
         }
     }
+}
+
+fn move_servos<S: ServoHandler>(
+    servos: &mut S,
+    mask: u32,
+    target: MoveTarget,
+    ms: Option<u16>,
+    easing: MoveEasing,
+) -> Result<(), ErrorReason> {
+    if mask == 0 {
+        return Err(ErrorReason::Range);
+    }
+    let count = servos.servo_count();
+    if count == 0 || (count < 32 && (mask >> count) != 0) {
+        return Err(ErrorReason::Index);
+    }
+    let limit = count.min(32);
+    for i in 0..limit {
+        if mask & (1u32 << i) == 0 {
+            continue;
+        }
+        if servos.servo_record(i).flags.contains('M') {
+            return Err(ErrorReason::Managed);
+        }
+    }
+    let servo_move = match target {
+        MoveTarget::Percent(percent) => ServoMove {
+            us: 0,
+            percent: Some(percent),
+            ms,
+            easing,
+        },
+        MoveTarget::Microseconds(us) => {
+            for i in 0..limit {
+                if mask & (1u32 << i) == 0 {
+                    continue;
+                }
+                let servo = servos.servo_record(i);
+                if !(low_end(&servo)..=high_end(&servo)).contains(&us) {
+                    return Err(ErrorReason::Range);
+                }
+            }
+            ServoMove {
+                us,
+                percent: None,
+                ms,
+                easing,
+            }
+        }
+    };
+    servos.move_servos(mask, servo_move)
 }
 
 /// The index an OK or ERR echoes: `-` (`None`) for all of them.

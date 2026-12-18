@@ -92,9 +92,7 @@ RequestStatus readSet(FieldReader& fields, Request& request) {
   return fail(request, ErrorReason::kUnknown);
 }
 
-RequestStatus readMove(FieldReader& fields, Request& request) {
-  RequestStatus status = readIndex(fields, false, request);
-  if (status != RequestStatus::kOk) return status;
+RequestStatus readMoveParams(FieldReader& fields, Request& request) {
   Span target;
   if (!fields.next(target) || target.empty()) return fail(request, ErrorReason::kSyntax);
 
@@ -118,7 +116,43 @@ RequestStatus readMove(FieldReader& fields, Request& request) {
     request.hasMs = true;
     request.ms = static_cast<uint16_t>(value);
   }
+
+  Span ease;
+  if (fields.next(ease) && !ease.empty()) {
+    if (!moveEasingFromName(ease, request.easing)) return fail(request, ErrorReason::kSyntax);
+  }
   return RequestStatus::kOk;
+}
+
+RequestStatus readMove(FieldReader& fields, Request& request) {
+  RequestStatus status = readIndex(fields, false, request);
+  if (status != RequestStatus::kOk) return status;
+  return readMoveParams(fields, request);
+}
+
+RequestStatus readMoves(FieldReader& fields, Request& request) {
+  Span maskText;
+  if (!fields.next(maskText) || !parseHex(maskText, request.mask)) {
+    return fail(request, ErrorReason::kSyntax);
+  }
+  if (request.mask == 0) return fail(request, ErrorReason::kRange);
+  return readMoveParams(fields, request);
+}
+
+bool writeMoveParams(LineWriter& line, const Request& request) {
+  if (!request.hasValue) return false;
+  if (request.unit == MoveUnit::kPercent && request.value > 100) return false;
+  const char* easeName = moveEasingName(request.easing);
+  if (easeName[0] == '\0') return false;
+  line.number(request.value);
+  if (request.unit == MoveUnit::kPercent) line.append('%');
+  if (request.easing != MoveEasing::kLinear) {
+    line.optionalNumber(request.hasMs, request.ms);
+    line.field(easeName);
+  } else if (request.hasMs) {
+    line.number(request.ms);
+  }
+  return true;
 }
 
 RequestStatus readServo(FieldReader& fields, Request& request) {
@@ -135,6 +169,8 @@ RequestStatus readServo(FieldReader& fields, Request& request) {
       return readIndex(fields, true, request);
     case Verb::kMove:
       return readMove(fields, request);
+    case Verb::kMoves:
+      return readMoves(fields, request);
     default:
       return fail(request, ErrorReason::kUnknown);
   }
@@ -227,8 +263,9 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
   line.field(capabilityName(request.capability));
   line.field(verbName(request.verb));
   bool needsIndex = request.verb != Verb::kList && request.verb != Verb::kSave &&
-                    request.verb != Verb::kHome;
+                    request.verb != Verb::kHome && request.verb != Verb::kMoves;
   if (needsIndex && !request.hasIndex) return 0;
+  if (request.verb == Verb::kMoves && request.hasIndex) return 0;
   if (request.hasIndex) {
     bool all = request.index == kAllItems;
     bool allAllowed = request.verb == Verb::kReset || request.verb == Verb::kRelax;
@@ -265,11 +302,12 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
       }
       break;
     case Verb::kMove:
-      if (!request.hasValue) return 0;
-      if (request.unit == MoveUnit::kPercent && request.value > 100) return 0;
-      line.number(request.value);
-      if (request.unit == MoveUnit::kPercent) line.append('%');
-      if (request.hasMs) line.number(request.ms);
+      if (!writeMoveParams(line, request)) return 0;
+      break;
+    case Verb::kMoves:
+      if (request.mask == 0) return 0;
+      line.hex(request.mask);
+      if (!writeMoveParams(line, request)) return 0;
       break;
     default:
       break;

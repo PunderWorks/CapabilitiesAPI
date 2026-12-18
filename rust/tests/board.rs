@@ -3,8 +3,8 @@
 
 use capabilities::{
     Board, BoardDescription, ChecksumStatus, CommandHandler, CommandRecord, ErrorReason, FlagCapabilities,
-    Index, MAX_REPLY_LENGTH, ServoHandler, ServoMove, ServoRecord, ServoSetting, ServoState, check_checksum,
-    move_duration_ms, percent_to_us,
+    Index, MAX_REPLY_LENGTH, MoveEasing, ServoHandler, ServoMove, ServoRecord, ServoSetting, ServoState,
+    check_checksum, move_duration_ms, percent_to_us,
 };
 
 struct FakeServo {
@@ -422,9 +422,16 @@ fn moves() {
         ServoMove {
             us: 1250,
             percent: Some(25),
-            ms: Some(300)
+            ms: Some(300),
+            easing: MoveEasing::Linear,
         }
     );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,0,50%,,O", 0),
+        "CAPI,BOARDA,SERVO,OK,MOVE,0"
+    );
+    assert_eq!(last(&board).ms, None);
+    assert_eq!(last(&board).easing, MoveEasing::EaseOut);
     // Servo 2 is mounted the other way round: closed 2100, open 900.
     ask(&mut board, "CAPI,BOARDA,SERVO,MOVE,2,100%", 0);
     assert_eq!(last(&board).us, 900);
@@ -461,6 +468,148 @@ fn moves() {
     assert_eq!(
         ask(&mut board, "CAPI,BOARDA,SERVO,RELAX,*", 0),
         "CAPI,BOARDA,SERVO,OK,RELAX,-"
+    );
+}
+
+struct RecordingServos {
+    inner: FakeServos,
+    seen_us: [u16; 3],
+}
+
+impl ServoHandler for RecordingServos {
+    fn servo_count(&self) -> u8 {
+        self.inner.servo_count()
+    }
+    fn servo_record(&self, index: u8) -> ServoRecord<'_> {
+        self.inner.servo_record(index)
+    }
+    fn set_servo(&mut self, index: u8, setting: ServoSetting<'_>) -> Result<(), ErrorReason> {
+        self.inner.set_servo(index, setting)
+    }
+    fn move_servo(&mut self, index: u8, servo_move: ServoMove) -> Result<(), ErrorReason> {
+        self.seen_us[usize::from(index)] = servo_move.us;
+        self.inner.move_servo(index, servo_move)
+    }
+    fn home_servos(&mut self) -> Result<(), ErrorReason> {
+        self.inner.home_servos()
+    }
+    fn relax_servos(&mut self, index: Index) -> Result<(), ErrorReason> {
+        self.inner.relax_servos(index)
+    }
+    fn reset_servos(&mut self, index: Index) -> Result<(), ErrorReason> {
+        self.inner.reset_servos(index)
+    }
+    fn save_servos(&mut self) -> Result<(), ErrorReason> {
+        self.inner.save_servos()
+    }
+}
+
+struct BatchServos {
+    inner: FakeServos,
+    last_mask: u32,
+    batch_calls: usize,
+    last_batch_move: Option<ServoMove>,
+}
+
+impl ServoHandler for BatchServos {
+    fn servo_count(&self) -> u8 {
+        self.inner.servo_count()
+    }
+    fn servo_record(&self, index: u8) -> ServoRecord<'_> {
+        self.inner.servo_record(index)
+    }
+    fn set_servo(&mut self, index: u8, setting: ServoSetting<'_>) -> Result<(), ErrorReason> {
+        self.inner.set_servo(index, setting)
+    }
+    fn move_servo(&mut self, index: u8, servo_move: ServoMove) -> Result<(), ErrorReason> {
+        self.inner.move_servo(index, servo_move)
+    }
+    fn move_servos(&mut self, mask: u32, servo_move: ServoMove) -> Result<(), ErrorReason> {
+        self.last_mask = mask;
+        self.last_batch_move = Some(servo_move);
+        self.batch_calls += 1;
+        self.inner.next_result
+    }
+    fn home_servos(&mut self) -> Result<(), ErrorReason> {
+        self.inner.home_servos()
+    }
+    fn relax_servos(&mut self, index: Index) -> Result<(), ErrorReason> {
+        self.inner.relax_servos(index)
+    }
+    fn reset_servos(&mut self, index: Index) -> Result<(), ErrorReason> {
+        self.inner.reset_servos(index)
+    }
+    fn save_servos(&mut self) -> Result<(), ErrorReason> {
+        self.inner.save_servos()
+    }
+}
+
+#[test]
+fn moves_batch() {
+    // Default move_servos fallback converts % per servo.
+    let mut board = Board::new(description(""), 0).with_servos(RecordingServos {
+        inner: FakeServos::new(),
+        seen_us: [0; 3],
+    });
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVES,5,100%,,IO", 0),
+        "CAPI,BOARDA,SERVO,OK,MOVES,-"
+    );
+    assert_eq!(board.servos().unwrap().inner.calls, 2);
+    assert_eq!(board.servos().unwrap().seen_us, [2000, 0, 900]);
+    assert_eq!(
+        board.servos().unwrap().inner.last_move.unwrap().easing,
+        MoveEasing::EaseInOut
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVES,5,1500,200,I", 0),
+        "CAPI,BOARDA,SERVO,OK,MOVES,-"
+    );
+    assert_eq!(board.servos().unwrap().seen_us, [1500, 0, 1500]);
+    let calls = board.servos().unwrap().inner.calls;
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVES,A,50%", 0),
+        "CAPI,BOARDA,SERVO,ERR,MOVES,-,index"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVES,6,899", 0),
+        "CAPI,BOARDA,SERVO,ERR,MOVES,-,managed"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVES,5,950", 0),
+        "CAPI,BOARDA,SERVO,ERR,MOVES,-,range"
+    );
+    assert_eq!(board.servos().unwrap().inner.calls, calls);
+    board.servos_mut().unwrap().inner.next_result = Err(ErrorReason::Stopped);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVES,5,50%", 0),
+        "CAPI,BOARDA,SERVO,ERR,MOVES,-,stopped"
+    );
+    assert_eq!(board.servos().unwrap().inner.calls, calls + 1);
+
+    // Custom override through a borrowed &mut handler.
+    let mut batch = BatchServos {
+        inner: FakeServos::new(),
+        last_mask: 0,
+        batch_calls: 0,
+        last_batch_move: None,
+    };
+    let mut board = Board::new(description(""), 0).with_servos(&mut batch);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SERVO,MOVES,5,75%,130,B", 0),
+        "CAPI,BOARDA,SERVO,OK,MOVES,-"
+    );
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,SERVO,MOVES,5,50%", 1), "-");
+    assert_eq!(board.servos().unwrap().batch_calls, 1);
+    assert_eq!(board.servos().unwrap().last_mask, 5);
+    assert_eq!(
+        board.servos().unwrap().last_batch_move,
+        Some(ServoMove {
+            us: 0,
+            percent: Some(75),
+            ms: Some(130),
+            easing: MoveEasing::BounceOut,
+        })
     );
 }
 
