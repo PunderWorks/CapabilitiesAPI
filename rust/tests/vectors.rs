@@ -264,7 +264,12 @@ fn requests() {
             assert_eq!(render_request(&again), expected, "{where_}");
             let signed_line = signed(&case.line);
             // Canonical formatting omits explicit default `,L`.
-            if !signed_line.contains(",L*") {
+            if let Some(pos) = signed_line.find(",L*") {
+                let prefix = &signed_line[..pos];
+                let checksum = write_checksum(prefix.as_bytes());
+                let canonical = format!("{prefix}{}", std::str::from_utf8(&checksum).unwrap());
+                assert_eq!(formatted, canonical, "{where_}");
+            } else {
                 assert_eq!(formatted, signed_line, "{where_}");
             }
         }
