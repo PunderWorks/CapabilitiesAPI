@@ -12,7 +12,7 @@
   "platforms": "*",
   "headers": ["CapabilitiesAPI.h"],
   "export": {
-    "include": ["src", "examples", "library.json", "library.properties", "LICENSE", "README.md"]
+    "include": ["src", "examples", "library.json", "library.properties", "LICENSE", "README.md", "CHANGELOG.md"]
   },
   "build": {
     "srcDir": "src"

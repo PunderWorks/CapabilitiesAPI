@@ -22,6 +22,7 @@ broadcast `STOP`), `CMD` v1 templates/groups/flags, expanded `PREFIX` (16×16 + 
 | [vectors/serial.jsonl](vectors/serial.jsonl) | Shared test vectors that every implementation must pass |
 | [docs/boards.md](docs/boards.md) | What every board and bridge must do |
 | [docs/design.md](docs/design.md) | Decisions, with their reasons |
+| [CHANGELOG.md](CHANGELOG.md) | Release history and breaking-change notes |
 
 
 ## Supported targets
