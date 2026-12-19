@@ -85,6 +85,20 @@ struct LightModeRecord {
   Span label;
 };
 
+// One non-servo actuator axis, from an AXIS,REC line.
+struct AxisRecord {
+  uint8_t index;
+  Span group;
+  Span flags;  // H homeable, R rel, V vel, W wraps, M managed
+  AxisUnit unit;
+  int32_t min;
+  int32_t max;
+  bool hasPos;
+  int32_t pos;
+  AxisState state;
+  Span label;
+};
+
 // One capability a board supports, from a CAP line.
 struct CapabilityEntry {
   Span name;
@@ -119,6 +133,7 @@ struct Reply {
   CommandArgRecord arg;   // ARG of CMD
   LightRecord light;      // REC of LIGHT
   LightModeRecord lightMode;  // MODE of LIGHT
+  AxisRecord axis;        // REC of AXIS
 
   Span verb;           // OK, ERR: the request's verb, as it was received
   ErrorReason reason;  // ERR

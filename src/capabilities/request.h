@@ -43,6 +43,10 @@ struct Request {
   uint32_t color;     // LIGHT,COLOR: 0x000000..0xFFFFFF
   bool randomMode;    // LIGHT,MODE,<n>,R
 
+  int32_t target;     // AXIS MOVE/REL target or delta; VEL speed (-100..100)
+  bool hasSpeed;      // AXIS MOVE/REL optional speed
+  uint8_t speed;      // AXIS MOVE/REL speed (0..100)
+
   ErrorReason reason;  // when parsing gives RequestStatus::kError
 };
 

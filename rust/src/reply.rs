@@ -2,9 +2,9 @@
 
 use crate::checksum::{ChecksumStatus, check_checksum};
 use crate::protocol::{
-    ArgType, Capability, ErrorReason, LightState, MAX_ARG_DEFAULT_LENGTH, MAX_ARG_DETAIL_LENGTH,
-    MAX_BOARD_TYPE_LENGTH, MAX_COMMAND_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FIRMWARE_LENGTH, MAX_INDEX,
-    MAX_NAME_LENGTH, MAX_REPLY_LENGTH, ReplyKind, ServoState,
+    ArgType, AxisState, AxisUnit, Capability, ErrorReason, LightState, MAX_ARG_DEFAULT_LENGTH,
+    MAX_ARG_DETAIL_LENGTH, MAX_BOARD_TYPE_LENGTH, MAX_COMMAND_LENGTH, MAX_DESCRIPTION_LENGTH,
+    MAX_FIRMWARE_LENGTH, MAX_INDEX, MAX_NAME_LENGTH, MAX_REPLY_LENGTH, ReplyKind, ServoState,
 };
 use crate::text::{
     FieldReader, is_printable, is_valid_board_id, is_valid_capability_name, is_valid_channel, is_valid_date,
@@ -145,6 +145,29 @@ pub struct LightModeRecord<'a> {
     pub label: &'a str,
 }
 
+/// One non-servo actuator axis, from an `AXIS,REC` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AxisRecord<'a> {
+    /// Axis index.
+    pub index: u8,
+    /// Group path, or empty.
+    pub group: &'a str,
+    /// Flag letters (`H` homeable, `R` rel, `V` vel, `W` wraps, `M` managed).
+    pub flags: &'a str,
+    /// Position/move unit.
+    pub unit: AxisUnit,
+    /// Minimum absolute target (`min <= max`).
+    pub min: i32,
+    /// Maximum absolute target (`min <= max`).
+    pub max: i32,
+    /// Last known/commanded position, or `None` if unknown/unhomed.
+    pub pos: Option<i32>,
+    /// Current state.
+    pub state: AxisState,
+    /// Axis label.
+    pub label: &'a str,
+}
+
 /// What a reply line says, by kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplyBody<'a> {
@@ -176,6 +199,8 @@ pub enum ReplyBody<'a> {
     Light(LightRecord<'a>),
     /// `MODE` of LIGHT.
     LightMode(LightModeRecord<'a>),
+    /// `REC` of AXIS.
+    Axis(AxisRecord<'a>),
     /// `OK`: a write was carried out.
     Ok {
         /// The request's verb, as received.
@@ -213,7 +238,9 @@ impl ReplyBody<'_> {
             ReplyBody::Header(_) => ReplyKind::Header,
             ReplyBody::Description { .. } => ReplyKind::Description,
             ReplyBody::Capability(_) => ReplyKind::Capability,
-            ReplyBody::Servo(_) | ReplyBody::Command(_) | ReplyBody::Light(_) => ReplyKind::Record,
+            ReplyBody::Servo(_) | ReplyBody::Command(_) | ReplyBody::Light(_) | ReplyBody::Axis(_) => {
+                ReplyKind::Record
+            }
             ReplyBody::CommandArg(_) => ReplyKind::Arg,
             ReplyBody::LightMode(_) => ReplyKind::Mode,
             ReplyBody::Ok { .. } => ReplyKind::Ok,
@@ -483,6 +510,36 @@ fn read_light_mode<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
     }))
 }
 
+fn read_signed(fields: &mut FieldReader) -> Option<i32> {
+    parse_signed_decimal(fields.next()?, i32::MIN, i32::MAX).ok()
+}
+
+fn read_axis<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
+    let index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let group = fields.next().filter(|group| is_valid_group(group))?;
+    let flags = fields.next().filter(|flags| is_valid_flags(flags))?;
+    let unit = AxisUnit::from_name(fields.next().filter(|u| !u.is_empty())?);
+    let min = read_signed(fields)?;
+    let max = read_signed(fields)?;
+    if min > max {
+        return None;
+    }
+    let pos = optional_signed(fields).ok()?;
+    let state = AxisState::from_name(fields.next().filter(|s| !s.is_empty())?);
+    let label = fields.next().filter(|label| is_valid_label(label))?;
+    Some(ReplyBody::Axis(AxisRecord {
+        index,
+        group,
+        flags,
+        unit,
+        min,
+        max,
+        pos,
+        state,
+        label,
+    }))
+}
+
 fn read_body<'a>(
     fields: &mut FieldReader<'a>,
     capability: Capability,
@@ -507,6 +564,7 @@ fn read_body<'a>(
             Capability::Servo => read_servo(fields),
             Capability::Cmd => read_command(fields),
             Capability::Light => read_light(fields),
+            Capability::Axis => read_axis(fields),
             Capability::Caps | Capability::Sys => None,
         },
         ReplyKind::Arg if capability == Capability::Cmd => read_command_arg(fields),
@@ -677,6 +735,32 @@ fn write_light(line: &mut LineWriter, capability: Option<Capability>, light: &Li
     line.field(light.label);
 }
 
+fn write_axis(line: &mut LineWriter, capability: Option<Capability>, axis: &AxisRecord) {
+    if capability != Some(Capability::Axis)
+        || !is_valid_group(axis.group)
+        || !is_valid_flags(axis.flags)
+        || axis.min > axis.max
+        || !is_valid_label(axis.label)
+    {
+        line.fail();
+    }
+    write_index(line, axis.index);
+    line.field(axis.group);
+    line.field(axis.flags);
+    match axis.unit.name() {
+        Some(unit) => line.field(unit),
+        None => line.fail(),
+    }
+    line.signed_number(axis.min);
+    line.signed_number(axis.max);
+    line.optional_signed_number(axis.pos);
+    match axis.state.name() {
+        Some(state) => line.field(state),
+        None => line.fail(),
+    }
+    line.field(axis.label);
+}
+
 fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &ReplyBody) {
     let caps = capability == Some(Capability::Caps);
     let needs = |line: &mut LineWriter, ok: bool| {
@@ -740,6 +824,7 @@ fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &Repl
         }
         ReplyBody::CommandArg(arg) => write_command_arg(line, capability, arg),
         ReplyBody::Light(light) => write_light(line, capability, light),
+        ReplyBody::Axis(axis) => write_axis(line, capability, axis),
         ReplyBody::LightMode(mode) => {
             needs(
                 line,

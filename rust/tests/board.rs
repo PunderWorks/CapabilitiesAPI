@@ -2,9 +2,9 @@
 //! by line, as C++'s `test/test_board` checks the same behaviour.
 
 use capabilities::{
-    ArgType, Board, BoardDescription, ChecksumStatus, CommandArgRecord, CommandHandler, CommandRecord,
-    ErrorReason, FlagCapabilities, Index, LightHandler, LightModeTarget, LightRecord, LightState,
-    MAX_REPLY_LENGTH, MoveEasing, ServoHandler, ServoMove, ServoRecord, ServoSetting, ServoState,
+    ArgType, AxisHandler, Board, BoardDescription, ChecksumStatus, CommandArgRecord, CommandHandler,
+    CommandRecord, ErrorReason, FlagCapabilities, Index, LightHandler, LightModeTarget, LightRecord,
+    LightState, MAX_REPLY_LENGTH, MoveEasing, ServoHandler, ServoMove, ServoRecord, ServoSetting, ServoState,
     SystemHandler, check_checksum, move_duration_ms, percent_to_us,
 };
 
@@ -139,8 +139,8 @@ fn description(text: &'static str) -> BoardDescription<'static> {
 
 /// Every line of the answer to `request` from line `from`, without
 /// checksums, joined by `|`. Empty lines show as `-`.
-fn ask<S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler>(
-    board: &mut Board<'_, S, C, Y, L>,
+fn ask<S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, A: AxisHandler>(
+    board: &mut Board<'_, S, C, Y, L, A>,
     request: &str,
     from: u8,
 ) -> String {
@@ -545,6 +545,157 @@ fn lights() {
     let calls = board.lights().unwrap().calls;
     assert_eq!(ask(&mut board, "CAPI,BOARDA,LIGHT,POWER,0,0", 1), "-");
     assert_eq!(board.lights().unwrap().calls, calls);
+}
+
+struct FakeAxes {
+    calls: usize,
+    last_target: i32,
+    last_vel: i8,
+    last_index: Option<Index>,
+    next_result: Result<(), ErrorReason>,
+}
+
+impl capabilities::AxisHandler for FakeAxes {
+    fn axis_count(&self) -> u8 {
+        3
+    }
+    fn axis_record(&self, index: u8) -> capabilities::AxisRecord<'_> {
+        match index {
+            0 => capabilities::AxisRecord {
+                group: "Head/Lift",
+                flags: "H",
+                unit: capabilities::AxisUnit::Percent,
+                min: 0,
+                max: 100,
+                pos: Some(25),
+                state: capabilities::AxisState::Idle,
+                label: "Lifter",
+                ..capabilities::AxisRecord::default()
+            },
+            1 => capabilities::AxisRecord {
+                group: "Head/Spin",
+                flags: "HRVW",
+                unit: capabilities::AxisUnit::Degrees,
+                min: 0,
+                max: 360,
+                pos: None,
+                state: capabilities::AxisState::Unhomed,
+                label: "Rotary",
+                ..capabilities::AxisRecord::default()
+            },
+            _ => capabilities::AxisRecord {
+                group: "Head/Auto",
+                flags: "MHRV",
+                unit: capabilities::AxisUnit::Steps,
+                min: -100,
+                max: 100,
+                pos: Some(0),
+                state: capabilities::AxisState::Held,
+                label: "Auto",
+                ..capabilities::AxisRecord::default()
+            },
+        }
+    }
+    fn move_axis(&mut self, index: u8, target: i32, _speed: Option<u8>) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.last_index = Some(Index::Item(index));
+        self.last_target = target;
+        self.next_result
+    }
+    fn move_axis_rel(&mut self, index: u8, delta: i32, _speed: Option<u8>) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.last_index = Some(Index::Item(index));
+        self.last_target = delta;
+        self.next_result
+    }
+    fn set_axis_velocity(&mut self, index: u8, speed: i8) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.last_index = Some(Index::Item(index));
+        self.last_vel = speed;
+        self.next_result
+    }
+    fn home_axis(&mut self, index: Index) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.last_index = Some(index);
+        self.next_result
+    }
+    fn stop_axis(&mut self, index: Index) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.last_index = Some(index);
+        self.next_result
+    }
+}
+
+#[test]
+fn axes() {
+    let axes = FakeAxes {
+        calls: 0,
+        last_target: 0,
+        last_vel: 0,
+        last_index: None,
+        next_result: Ok(()),
+    };
+    let mut board = Board::new(description(""), 5).with_axes(axes);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CAPS?", 0),
+        "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,5,0,Board A|\
+         CAPI,BOARDA,CAPS,CAP,AXIS,1,3|CAPI,BOARDA,CAPS,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,LIST?", 0),
+        "CAPI,BOARDA,AXIS,REC,0,Head/Lift,H,pct,0,100,25,idle,Lifter|\
+         CAPI,BOARDA,AXIS,REC,1,Head/Spin,HRVW,deg,0,360,,unhomed,Rotary|\
+         CAPI,BOARDA,AXIS,REC,2,Head/Auto,MHRV,steps,-100,100,0,held,Auto|\
+         CAPI,BOARDA,AXIS,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,MOVE,0,80,50", 0),
+        "CAPI,BOARDA,AXIS,OK,MOVE,0"
+    );
+    assert_eq!(board.axes().unwrap().last_target, 80);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,MOVE,0,101", 0),
+        "CAPI,BOARDA,AXIS,ERR,MOVE,0,range"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,REL,0,10", 0),
+        "CAPI,BOARDA,AXIS,ERR,REL,0,unknown"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,VEL,0,20", 0),
+        "CAPI,BOARDA,AXIS,ERR,VEL,0,unknown"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,REL,1,-45,60", 0),
+        "CAPI,BOARDA,AXIS,OK,REL,1"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,VEL,1,-80", 0),
+        "CAPI,BOARDA,AXIS,OK,VEL,1"
+    );
+    assert_eq!(board.axes().unwrap().last_vel, -80);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,HOME,*", 0),
+        "CAPI,BOARDA,AXIS,OK,HOME,-"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,MOVE,2,0", 0),
+        "CAPI,BOARDA,AXIS,ERR,MOVE,2,managed"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,STOP,2", 0),
+        "CAPI,BOARDA,AXIS,OK,STOP,2"
+    );
+    board.axes_mut().unwrap().next_result = Err(ErrorReason::Interlock);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,AXIS,MOVE,0,0", 0),
+        "CAPI,BOARDA,AXIS,ERR,MOVE,0,interlock"
+    );
+    assert_eq!(board.config_rev(), 5);
+    assert!(!board.dirty());
+    let calls = board.axes().unwrap().calls;
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,AXIS,STOP,*", 1), "-");
+    assert_eq!(board.axes().unwrap().calls, calls);
 }
 
 #[test]

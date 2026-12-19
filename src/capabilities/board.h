@@ -142,6 +142,46 @@ class LightHandler {
   ~LightHandler() {}
 };
 
+// Non-servo actuators (AXIS v1): encoder-tracked motors, lifters, rotary axes.
+class AxisHandler {
+ public:
+  virtual uint8_t axisCount() = 0;
+  // Fills in axis `index` (always below axisCount()). The board fills in
+  // record.index itself.
+  virtual void axisRecord(uint8_t index, AxisRecord& record) = 0;
+  virtual Result moveAxis(uint8_t index, int32_t target, bool hasSpeed, uint8_t speed) {
+    (void)index;
+    (void)target;
+    (void)hasSpeed;
+    (void)speed;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+  virtual Result moveAxisRel(uint8_t index, int32_t delta, bool hasSpeed, uint8_t speed) {
+    (void)index;
+    (void)delta;
+    (void)hasSpeed;
+    (void)speed;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+  virtual Result setAxisVelocity(uint8_t index, int8_t speed) {
+    (void)index;
+    (void)speed;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+  // HOME and STOP take an index, or kAllItems for every axis.
+  virtual Result homeAxis(uint8_t index) {
+    (void)index;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+  virtual Result stopAxis(uint8_t index) {
+    (void)index;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+
+ protected:
+  ~AxisHandler() {}
+};
+
 // Capabilities that are only flags (docs/model.md#capabilities).
 constexpr uint8_t kOtaFlag = 1 << 0;
 constexpr uint8_t kCanFirmwareFlag = 1 << 1;
@@ -202,6 +242,8 @@ class Board {
   void setSystemHandler(SystemHandler* system) { system_ = system; }
   // Attaches an optional LIGHT v1 handler.
   void setLightHandler(LightHandler* lights) { lights_ = lights; }
+  // Attaches an optional AXIS v1 handler.
+  void setAxisHandler(AxisHandler* axes) { axes_ = axes; }
   // Space-separated flags aligned with commandPrefixes ("-" means empty flags
   // for that prefix index).
   void setCommandPrefixFlags(const char* flags) { commandPrefixFlags_ = flags; }
@@ -224,9 +266,11 @@ class Board {
   Answer listCommands(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer listLights(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer listLightModes(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
+  Answer listAxes(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer servoWrite(const Request& request, char* out, size_t outSize);
   Answer systemWrite(const Request& request, char* out, size_t outSize);
   Answer lightWrite(const Request& request, char* out, size_t outSize);
+  Answer axisWrite(const Request& request, char* out, size_t outSize);
   Result moveServo(const Request& request);
   Result moveServos(const Request& request);
   uint8_t capabilityMask() const;
@@ -236,6 +280,7 @@ class Board {
   CommandHandler* commands_;
   SystemHandler* system_;
   LightHandler* lights_;
+  AxisHandler* axes_;
   const char* commandPrefixFlags_;
   uint16_t configRev_;
   bool dirty_;

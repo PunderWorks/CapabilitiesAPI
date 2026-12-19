@@ -3,10 +3,10 @@
 //! the expected fields, and formatting it gives the line back.
 
 use capabilities::{
-    ArgType, CapabilitySet, Index, LightModeTarget, LightState, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH,
-    MoveEasing, MoveTarget, ParsedRequest, Reply, ReplyBody, Request, RequestBody, RequestError,
-    ServoSetting, ServoState, check_checksum, format_reply, format_request, parse_reply, parse_request,
-    write_checksum,
+    ArgType, AxisState, AxisUnit, CapabilitySet, Index, LightModeTarget, LightState, MAX_REPLY_LENGTH,
+    MAX_REQUEST_LENGTH, MoveEasing, MoveTarget, ParsedRequest, Reply, ReplyBody, Request, RequestBody,
+    RequestError, ServoSetting, ServoState, check_checksum, format_reply, format_request, parse_reply,
+    parse_request, write_checksum,
 };
 use serde_json::Value;
 
@@ -16,6 +16,7 @@ const CAPABILITIES: CapabilitySet = CapabilitySet {
     cmd: true,
     sys: true,
     light: true,
+    axis: true,
 };
 
 /// The `key=value;...` form, sorted, that the C++ test compares too: a nested
@@ -123,6 +124,15 @@ fn render_request(request: &Request) -> String {
             LightModeTarget::Index(m) => items.raw("mode", m),
             LightModeTarget::Random => items.raw("mode", "R"),
         },
+        RequestBody::AxisMove { target, speed, .. } => {
+            items.raw("target", target);
+            items.nullable("speed", speed);
+        }
+        RequestBody::AxisRel { delta, speed, .. } => {
+            items.raw("delta", delta);
+            items.nullable("speed", speed);
+        }
+        RequestBody::AxisVel { speed, .. } => items.raw("speed", speed),
         _ => {}
     }
     items.render()
@@ -146,6 +156,18 @@ fn render_light(items: &mut Items, light: &capabilities::LightRecord) {
     items.nullable("mode", light.mode);
     items.raw("mode_count", light.mode_count);
     items.raw("label", light.label);
+}
+
+fn render_axis(items: &mut Items, axis: &capabilities::AxisRecord) {
+    items.raw("n", axis.index);
+    items.raw("group", axis.group);
+    items.raw("flags", axis.flags);
+    items.raw("unit", axis.unit.name().unwrap_or("unknown"));
+    items.raw("min", axis.min);
+    items.raw("max", axis.max);
+    items.nullable("pos", axis.pos);
+    items.raw("state", axis.state.name().unwrap_or("unknown"));
+    items.raw("label", axis.label);
 }
 
 fn render_reply(reply: &Reply) -> String {
@@ -235,6 +257,7 @@ fn render_reply(reply: &Reply) -> String {
             }
         }
         ReplyBody::Light(light) => render_light(&mut items, &light),
+        ReplyBody::Axis(axis) => render_axis(&mut items, &axis),
         ReplyBody::LightMode(mode) => {
             items.raw("n", mode.zone_index);
             items.raw("m", mode.mode_index);
@@ -344,6 +367,7 @@ fn replies() {
             if matches!(reply.body, ReplyBody::Servo(servo) if servo.state == ServoState::Unknown)
                 || matches!(reply.body, ReplyBody::CommandArg(arg) if arg.arg_type == ArgType::Unknown)
                 || matches!(reply.body, ReplyBody::Light(light) if light.state == LightState::Unknown)
+                || matches!(reply.body, ReplyBody::Axis(axis) if axis.unit == AxisUnit::Unknown || axis.state == AxisState::Unknown)
             {
                 let mut buffer = [0u8; MAX_REPLY_LENGTH];
                 assert_eq!(format_reply(&reply, &mut buffer), None, "{where_}");

@@ -4,15 +4,18 @@ namespace capabilities {
 
 namespace {
 
-const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD", "SYS", "LIGHT"};
-const char* const kVerbNames[] = {"WHO?",   "CAPS?", "LIST?",  "SET",   "SAVE",  "RESET",
-                                  "MOVE",   "MOVES", "HOME",   "RELAX", "STOP",  "REBOOT",
-                                  "MODES?", "POWER", "BRIGHT", "COLOR", "MODE"};
+const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD", "SYS", "LIGHT", "AXIS"};
+const char* const kVerbNames[] = {"WHO?",   "CAPS?", "LIST?",  "SET",   "SAVE",   "RESET", "MOVE",
+                                  "MOVES",  "HOME",  "RELAX",  "STOP",  "REBOOT", "MODES?", "POWER",
+                                  "BRIGHT", "COLOR", "MODE",   "REL",   "VEL"};
 const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP",    "REC", "OK",
                                        "ERR",  "END", "PREFIX", "ARG", "MODE"};
 const char* const kServoFieldNames[] = {"CLOSED", "OPEN", "SPEED", "ACCEL", "LABEL", "GROUP"};
 const char* const kServoStateNames[] = {"idle", "moving", "held", "fault"};
 const char* const kLightStateNames[] = {"off", "on", "fault"};
+const char* const kAxisUnitNames[] = {"pct", "deg", "mm", "steps"};
+const char* const kAxisStateNames[] = {"idle", "moving", "homing", "spinning",
+                                       "held", "fault",  "unhomed"};
 const char* const kMoveEasingNames[] = {"L", "I", "O", "IO", "B"};
 const char* const kArgTypeNames[] = {"int", "bool", "enum", "rgb", "str"};
 const char* const kErrorReasonNames[] = {"unknown", "syntax",   "index",   "range",     "managed",
@@ -87,6 +90,26 @@ const char* lightStateName(LightState state) {
 LightState lightStateFromName(Span name) {
   LightState state = LightState::kUnknown;
   lookup(kLightStateNames, name, state);
+  return state;
+}
+
+const char* axisUnitName(AxisUnit unit) {
+  return nameAt(kAxisUnitNames, static_cast<uint8_t>(unit));
+}
+
+AxisUnit axisUnitFromName(Span name) {
+  AxisUnit unit = AxisUnit::kUnknown;
+  lookup(kAxisUnitNames, name, unit);
+  return unit;
+}
+
+const char* axisStateName(AxisState state) {
+  return nameAt(kAxisStateNames, static_cast<uint8_t>(state));
+}
+
+AxisState axisStateFromName(Span name) {
+  AxisState state = AxisState::kUnknown;
+  lookup(kAxisStateNames, name, state);
   return state;
 }
 

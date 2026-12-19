@@ -31,7 +31,7 @@ bool isWrite(Verb verb) {
          verb == Verb::kMove || verb == Verb::kMoves || verb == Verb::kHome ||
          verb == Verb::kRelax || verb == Verb::kStop || verb == Verb::kReboot ||
          verb == Verb::kPower || verb == Verb::kBright || verb == Verb::kColor ||
-         verb == Verb::kMode;
+         verb == Verb::kMode || verb == Verb::kRel || verb == Verb::kVel;
 }
 
 Span tokenAt(const char* text, uint8_t index) {
@@ -87,6 +87,7 @@ Board::Board(const BoardDescription& description, ServoHandler* servos, CommandH
       commands_(commands),
       system_(nullptr),
       lights_(nullptr),
+      axes_(nullptr),
       commandPrefixFlags_(nullptr),
       configRev_(configRev),
       dirty_(false) {
@@ -102,7 +103,8 @@ uint8_t Board::capabilityMask() const {
   return static_cast<uint8_t>((servos_ ? kServoCapability : 0) |
                               (commands_ ? kCmdCapability : 0) |
                               (system_ ? kSysCapability : 0) |
-                              (lights_ ? kLightCapability : 0));
+                              (lights_ ? kLightCapability : 0) |
+                              (axes_ ? kAxisCapability : 0));
 }
 
 BoardInfo Board::info() const {
@@ -162,6 +164,7 @@ Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out
     case Verb::kList:
       if (request.capability == Capability::kServo) return listServos(request, lineIndex, out, outSize);
       if (request.capability == Capability::kLight) return listLights(request, lineIndex, out, outSize);
+      if (request.capability == Capability::kAxis) return listAxes(request, lineIndex, out, outSize);
       return listCommands(request, lineIndex, out, outSize);
     case Verb::kModes:
       return listLightModes(request, lineIndex, out, outSize);
@@ -173,6 +176,7 @@ Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out
   if (!isWrite(request.verb) || lineIndex != 0) return nothing();
   if (request.capability == Capability::kSys) return systemWrite(request, out, outSize);
   if (request.capability == Capability::kLight) return lightWrite(request, out, outSize);
+  if (request.capability == Capability::kAxis) return axisWrite(request, out, outSize);
   return servoWrite(request, out, outSize);
 }
 
@@ -243,6 +247,12 @@ Answer Board::discovery(const Request& request, uint8_t lineIndex, char* out, si
     cap.entry.name = Span::of(capabilityName(Capability::kLight));
     cap.entry.hasCount = true;
     cap.entry.count = lights_->lightCount();
+    return write(cap, true, out, outSize);
+  }
+  if (axes_ && lineIndex == line++) {
+    cap.entry.name = Span::of(capabilityName(Capability::kAxis));
+    cap.entry.hasCount = true;
+    cap.entry.count = axes_->axisCount();
     return write(cap, true, out, outSize);
   }
   for (const FlagCapability& flag : kFlagCapabilities) {
@@ -440,6 +450,74 @@ Answer Board::lightWrite(const Request& request, char* out, size_t outSize) {
     }
     default:
       break;
+  }
+  if (!result.ok) return error(request, result.reason, out, outSize);
+  Reply reply = baseReply(request, ReplyKind::kOk);
+  reply.verb = request.verbName;
+  reply.hasIndex = request.hasIndex;
+  reply.index = request.index;
+  return write(reply, false, out, outSize);
+}
+
+Answer Board::listAxes(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const {
+  uint8_t count = axes_->axisCount();
+  uint8_t first = 0;
+  uint8_t records = count;
+  if (request.hasIndex) {
+    if (request.index >= count) {
+      return lineIndex == 0 ? error(request, ErrorReason::kIndex, out, outSize) : nothing();
+    }
+    first = request.index;
+    records = 1;
+  }
+  if (lineIndex < records) {
+    Reply reply = baseReply(request, ReplyKind::kRecord);
+    reply.axis = AxisRecord();
+    axes_->axisRecord(static_cast<uint8_t>(first + lineIndex), reply.axis);
+    reply.axis.index = static_cast<uint8_t>(first + lineIndex);
+    return write(reply, true, out, outSize);
+  }
+  if (lineIndex == records) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  return nothing();
+}
+
+Answer Board::axisWrite(const Request& request, char* out, size_t outSize) {
+  bool oneAxis = request.hasIndex && request.index != kAllItems;
+  if (oneAxis && request.index >= axes_->axisCount()) {
+    return error(request, ErrorReason::kIndex, out, outSize);
+  }
+  Result result = Result::failure(ErrorReason::kUnknown);
+  if (request.verb == Verb::kStop) {
+    result = axes_->stopAxis(request.index);
+  } else if (!oneAxis) {
+    // Only HOME takes `*` besides STOP.
+    result = axes_->homeAxis(request.index);
+  } else {
+    AxisRecord axis = AxisRecord();
+    axes_->axisRecord(request.index, axis);
+    if (axis.flags.contains('M')) return error(request, ErrorReason::kManaged, out, outSize);
+    switch (request.verb) {
+      case Verb::kMove:
+        if (request.target < axis.min || request.target > axis.max) {
+          return error(request, ErrorReason::kRange, out, outSize);
+        }
+        result = axes_->moveAxis(request.index, request.target, request.hasSpeed, request.speed);
+        break;
+      case Verb::kRel:
+        if (!axis.flags.contains('R')) return error(request, ErrorReason::kUnknown, out, outSize);
+        result = axes_->moveAxisRel(request.index, request.target, request.hasSpeed, request.speed);
+        break;
+      case Verb::kVel:
+        if (!axis.flags.contains('V')) return error(request, ErrorReason::kUnknown, out, outSize);
+        result = axes_->setAxisVelocity(request.index, static_cast<int8_t>(request.target));
+        break;
+      case Verb::kHome:
+        if (!axis.flags.contains('H')) return error(request, ErrorReason::kUnknown, out, outSize);
+        result = axes_->homeAxis(request.index);
+        break;
+      default:
+        break;
+    }
   }
   if (!result.ok) return error(request, result.reason, out, outSize);
   Reply reply = baseReply(request, ReplyKind::kOk);

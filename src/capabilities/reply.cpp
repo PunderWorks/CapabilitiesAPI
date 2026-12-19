@@ -187,6 +187,29 @@ bool readLightMode(FieldReader& fields, LightModeRecord& mode) {
          !mode.label.empty() && isValidLabel(mode.label);
 }
 
+bool readSigned(FieldReader& fields, int32_t& out) {
+  Span text;
+  return fields.next(text) &&
+         parseSignedDecimal(text, static_cast<int32_t>(-2147483647L - 1L), 2147483647L, out) ==
+             NumberStatus::kOk;
+}
+
+bool readAxis(FieldReader& fields, AxisRecord& axis) {
+  Span unit;
+  Span state;
+  if (!(readNumber(fields, 0, kMaxIndex, axis.index) && fields.next(axis.group) &&
+        isValidGroup(axis.group) && fields.next(axis.flags) && isValidFlags(axis.flags) &&
+        fields.next(unit) && !unit.empty() && readSigned(fields, axis.min) &&
+        readSigned(fields, axis.max) && axis.min <= axis.max &&
+        readOptionalSigned(fields, axis.hasPos, axis.pos) && fields.next(state) &&
+        !state.empty() && fields.next(axis.label) && isValidLabel(axis.label))) {
+    return false;
+  }
+  axis.unit = axisUnitFromName(unit);
+  axis.state = axisStateFromName(state);
+  return true;
+}
+
 bool readBody(FieldReader& fields, Reply& reply) {
   bool caps = reply.capability == Capability::kCaps;
   switch (reply.kind) {
@@ -202,6 +225,7 @@ bool readBody(FieldReader& fields, Reply& reply) {
       if (reply.capability == Capability::kServo) return readServo(fields, reply.servo);
       if (reply.capability == Capability::kCmd) return readCommand(fields, reply.command);
       if (reply.capability == Capability::kLight) return readLight(fields, reply.light);
+      if (reply.capability == Capability::kAxis) return readAxis(fields, reply.axis);
       return false;
     case ReplyKind::kOk:
       return fields.next(reply.verb) && readEchoedIndex(fields, reply);
@@ -341,6 +365,22 @@ void writeBody(LineWriter& line, const Reply& reply) {
         line.optionalNumber(light.hasMode, light.mode);
         line.number(light.modeCount);
         line.field(light.label);
+      } else if (reply.capability == Capability::kAxis) {
+        const AxisRecord& axis = reply.axis;
+        if (axis.index > kMaxIndex || !isValidGroup(axis.group) || !isValidFlags(axis.flags) ||
+            axis.unit == AxisUnit::kUnknown || axis.min > axis.max ||
+            axis.state == AxisState::kUnknown || !isValidLabel(axis.label)) {
+          line.fail();
+        }
+        line.number(axis.index);
+        line.field(axis.group);
+        line.field(axis.flags);
+        line.field(axisUnitName(axis.unit));
+        line.signedNumber(axis.min);
+        line.signedNumber(axis.max);
+        line.optionalSignedNumber(axis.hasPos, axis.pos);
+        line.field(axisStateName(axis.state));
+        line.field(axis.label);
       } else {
         line.fail();
       }

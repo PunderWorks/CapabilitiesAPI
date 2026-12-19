@@ -117,6 +117,10 @@ named! {
         Color = "COLOR",
         /// Set active mode on a light zone.
         Mode = "MODE",
+        /// Move an axis by a signed relative delta.
+        Rel = "REL",
+        /// Set continuous velocity on an axis.
+        Vel = "VEL",
     }
 }
 
@@ -179,6 +183,8 @@ pub enum Capability {
     Sys,
     /// `LIGHT`: lighting zones.
     Light,
+    /// `AXIS`: non-servo actuators.
+    Axis,
 }
 
 impl Capability {
@@ -191,6 +197,7 @@ impl Capability {
             Capability::Cmd => "CMD",
             Capability::Sys => "SYS",
             Capability::Light => "LIGHT",
+            Capability::Axis => "AXIS",
         }
     }
 
@@ -204,6 +211,7 @@ impl Capability {
             "CMD" => Some(Capability::Cmd),
             "SYS" => Some(Capability::Sys),
             "LIGHT" => Some(Capability::Light),
+            "AXIS" => Some(Capability::Axis),
             _ => None,
         }
     }
@@ -221,6 +229,8 @@ pub struct CapabilitySet {
     pub sys: bool,
     /// It answers LIGHT requests.
     pub light: bool,
+    /// It answers AXIS requests.
+    pub axis: bool,
 }
 
 impl CapabilitySet {
@@ -233,6 +243,7 @@ impl CapabilitySet {
             Capability::Cmd => self.cmd,
             Capability::Sys => self.sys,
             Capability::Light => self.light,
+            Capability::Axis => self.axis,
         }
     }
 }
@@ -337,6 +348,104 @@ impl LightState {
     }
 }
 
+/// Position/move unit for `AXIS`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AxisUnit {
+    /// Percentage (`pct`).
+    #[default]
+    Percent,
+    /// Degrees (`deg`).
+    Degrees,
+    /// Millimeters (`mm`).
+    Millimeters,
+    /// Encoder or motor steps (`steps`).
+    Steps,
+    /// A unit this crate doesn't know, read from a newer board. It can't be
+    /// written.
+    Unknown,
+}
+
+impl AxisUnit {
+    /// The name on the wire, or `None` for `Unknown`.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self {
+            AxisUnit::Percent => Some("pct"),
+            AxisUnit::Degrees => Some("deg"),
+            AxisUnit::Millimeters => Some("mm"),
+            AxisUnit::Steps => Some("steps"),
+            AxisUnit::Unknown => None,
+        }
+    }
+
+    /// The unit with this wire name. Unknown names read as `Unknown`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "pct" => AxisUnit::Percent,
+            "deg" => AxisUnit::Degrees,
+            "mm" => AxisUnit::Millimeters,
+            "steps" => AxisUnit::Steps,
+            _ => AxisUnit::Unknown,
+        }
+    }
+}
+
+/// An axis's state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AxisState {
+    /// At rest.
+    #[default]
+    Idle,
+    /// Moving to a target.
+    Moving,
+    /// Running a homing cycle.
+    Homing,
+    /// Spinning continuously.
+    Spinning,
+    /// Held at its position.
+    Held,
+    /// In a fault.
+    Fault,
+    /// Not yet homed.
+    Unhomed,
+    /// A state this crate doesn't know, read from a newer board. It can't be
+    /// written.
+    Unknown,
+}
+
+impl AxisState {
+    /// The name on the wire, or `None` for `Unknown`.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self {
+            AxisState::Idle => Some("idle"),
+            AxisState::Moving => Some("moving"),
+            AxisState::Homing => Some("homing"),
+            AxisState::Spinning => Some("spinning"),
+            AxisState::Held => Some("held"),
+            AxisState::Fault => Some("fault"),
+            AxisState::Unhomed => Some("unhomed"),
+            AxisState::Unknown => None,
+        }
+    }
+
+    /// The state with this wire name. Unknown names read as `Unknown`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "idle" => AxisState::Idle,
+            "moving" => AxisState::Moving,
+            "homing" => AxisState::Homing,
+            "spinning" => AxisState::Spinning,
+            "held" => AxisState::Held,
+            "fault" => AxisState::Fault,
+            "unhomed" => AxisState::Unhomed,
+            _ => AxisState::Unknown,
+        }
+    }
+}
+
 /// Parameter type for `CMD,ARG`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ArgType {
@@ -436,9 +545,33 @@ mod tests {
             Capability::Cmd,
             Capability::Sys,
             Capability::Light,
+            Capability::Axis,
         ] {
             assert_eq!(Capability::from_name(capability.name()), Some(capability));
         }
+        for unit in [
+            AxisUnit::Percent,
+            AxisUnit::Degrees,
+            AxisUnit::Millimeters,
+            AxisUnit::Steps,
+        ] {
+            assert_eq!(AxisUnit::from_name(unit.name().unwrap()), unit);
+        }
+        assert_eq!(AxisUnit::Unknown.name(), None);
+        assert_eq!(AxisUnit::from_name("rad"), AxisUnit::Unknown);
+        for state in [
+            AxisState::Idle,
+            AxisState::Moving,
+            AxisState::Homing,
+            AxisState::Spinning,
+            AxisState::Held,
+            AxisState::Fault,
+            AxisState::Unhomed,
+        ] {
+            assert_eq!(AxisState::from_name(state.name().unwrap()), state);
+        }
+        assert_eq!(AxisState::Unknown.name(), None);
+        assert_eq!(AxisState::from_name("stalled"), AxisState::Unknown);
         for state in [LightState::Off, LightState::On, LightState::Fault] {
             assert_eq!(LightState::from_name(state.name().unwrap()), state);
         }
@@ -483,6 +616,7 @@ mod tests {
         assert!(!servo.contains(Capability::Cmd));
         assert!(!servo.contains(Capability::Sys));
         assert!(!servo.contains(Capability::Light));
+        assert!(!servo.contains(Capability::Axis));
         assert!(!servo.contains(Capability::Caps));
         assert!(
             CapabilitySet {
@@ -504,6 +638,13 @@ mod tests {
                 ..CapabilitySet::default()
             }
             .contains(Capability::Light)
+        );
+        assert!(
+            CapabilitySet {
+                axis: true,
+                ..CapabilitySet::default()
+            }
+            .contains(Capability::Axis)
         );
     }
 }
