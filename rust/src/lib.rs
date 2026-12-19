@@ -41,6 +41,7 @@
 
 mod board;
 mod checksum;
+mod link;
 mod protocol;
 mod reply;
 mod request;
@@ -52,6 +53,7 @@ pub use board::{
     ServoMove, move_duration_ms, percent_to_us,
 };
 pub use checksum::{ChecksumStatus, check_checksum, crc8, write_checksum};
+pub use link::{BoardLink, BoardLinkSink, MAX_ROLL_CALL_DELAY_MS, NO_PATH};
 pub use protocol::*;
 pub use reply::{
     BoardInfo, CapabilityEntry, CommandRecord, Reply, ReplyBody, ServoRecord, format_reply, parse_reply,

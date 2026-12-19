@@ -138,6 +138,10 @@ class Board {
 
   uint16_t configRev() const { return configRev_; }
   bool dirty() const { return dirty_; }
+  const char* boardId() const { return description_.id; }
+  uint8_t capabilities() const { return capabilityMask(); }
+  // Parses a request line using this board's id and supported capabilities.
+  RequestStatus parse(const char* line, size_t size, Request& request) const;
 
  private:
   Reply baseReply(const Request& request, ReplyKind kind) const;

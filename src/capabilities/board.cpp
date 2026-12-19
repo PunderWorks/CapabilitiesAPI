@@ -121,9 +121,13 @@ Answer Board::error(const Request& request, ErrorReason reason, char* out, size_
   return write(reply, false, out, outSize);
 }
 
+RequestStatus Board::parse(const char* line, size_t size, Request& request) const {
+  return parseRequest(line, size, description_.id, capabilityMask(), request);
+}
+
 Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out, size_t outSize) {
   Request request;
-  RequestStatus status = parseRequest(line, size, description_.id, capabilityMask(), request);
+  RequestStatus status = parse(line, size, request);
   if (status == RequestStatus::kIgnore) return nothing();
   if (status == RequestStatus::kError) {
     return lineIndex == 0 ? error(request, request.reason, out, outSize) : nothing();

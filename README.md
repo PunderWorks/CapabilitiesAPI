@@ -76,7 +76,9 @@ into the caller's buffer.
 | `LineWriter` | Building a line field by field, with its checksum |
 | `crc8`, `checkChecksum`, `writeChecksum` | The `*HH` checksum on its own |
 | `Board`, with your `ServoHandler` and `CommandHandler` | Boards: answer every request from the board's description and its handlers. It checks indexes, managed servos and travel limits, and keeps `config_rev` and `dirty` |
+| `BoardLink`, with your `BoardLinkSink` | Boards: multi-path active-path locking, roll-call delay, and paced on-demand multi-line replies |
 | `StreamBoard` (Arduino) | Serves a `Board` on a serial port, with the roll-call delay |
+| `WcbBoardLink` (WCB_Client) | Header-only ESP32/Arduino adapter (`capabilities/wcb/board_link.h`) serving a `Board` on a WCB ESP-NOW mesh and optional serial `Stream` |
 | `CapiClient`, with your `ClientListener` | Clients: roll call, pings, one request at a time per board on the port it last answered on, duplicate ids, and the change check after each `HERE` |
 | `StreamClient` (Arduino) | Connects a `CapiClient` to one or more serial ports |
 | `LineReader`, `ReplyLineReader` | Collect serial characters into request or reply lines |
@@ -117,6 +119,7 @@ capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "
 | `parse_request`, `format_reply`, `format_request`, `parse_reply` | The line codec. A request or reply body is an enum with one variant per kind of line |
 | `LineWriter`, `crc8`, `check_checksum`, `write_checksum` | Building a line field by field, and the checksum on its own |
 | `Board`, with your `ServoHandler` and `CommandHandler` | Boards: answer every request from the board's description and its handlers, as C++'s `Board` does. `answer_exchange` is the form for CAN's Exchange |
+| `BoardLink`, with your `BoardLinkSink` | Boards: multi-path active-path locking, roll-call delay, and paced on-demand multi-line replies |
 
 There is no Rust client yet: one comes when a Rust controller needs it.
 

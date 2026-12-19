@@ -213,6 +213,17 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 - **Cost:** worst-case `MOVE` grows from 41 to 44 chars and worst-case `MOVES` is 50 chars
   (`49` with `100%`), both within the 63-character request limit.
 
+### Portable `BoardLink` and header-only WCB adapter
+
+- **Decision:** the portable core provides `BoardLink` / `BoardLinkSink` in C++
+  (`src/capabilities/board_link.h`) and Rust (`rust/src/link.rs`), and ESP32/Arduino sketches that
+  use `WCB_Client` can include the header-only `src/capabilities/wcb/board_link.h` adapter (like
+  `src/capabilities/pundercan/exchange.h`, not pulled in by `CapabilitiesAPI.h`).
+- **Why:** multiple ESP32 boards (`Body Controller`, `RGB-DPL-Firmware`, `R2UppitySpinner_ALT`)
+  each carried near-identical copies of active-path tracking, roll-call delay scheduling, and
+  on-demand paced multi-line reply state. Keeping that logic in the portable core lets every board
+  reuse one tested implementation and keeps the WCB adapter thin.
+
 ### How the definition is written
 
 - **The definition:** a prose spec ([model.md](model.md), [serial.md](serial.md)) and shared test
