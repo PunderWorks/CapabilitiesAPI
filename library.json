@@ -1,6 +1,6 @@
 {
   "name": "CapabilitiesAPI",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "The Droid Capabilities schema and interfaces shared by PunderWorks droid firmware on ESP32 and Arduino.",
   "keywords": ["droid", "capabilities", "schema", "punderworks"],
   "repository": {
