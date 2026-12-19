@@ -47,6 +47,16 @@
 {"dir":"request","line":"CAPI,BOARDA,SYS,SAVE*AC","expect":{"board":"BOARDA","cap":"SYS","verb":"SAVE"}}
 {"dir":"request","line":"CAPI,BOARDA,SYS,RESET*1C","expect":{"board":"BOARDA","cap":"SYS","verb":"RESET"}}
 {"dir":"request","line":"CAPI,BOARDA,SYS,REBOOT*C9","expect":{"board":"BOARDA","cap":"SYS","verb":"REBOOT"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,LIST?*0D","expect":{"board":"BOARDA","cap":"LIGHT","verb":"LIST?"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,LIST?,2*25","expect":{"board":"BOARDA","cap":"LIGHT","verb":"LIST?","n":2}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,MODES?,0*86","expect":{"board":"BOARDA","cap":"LIGHT","verb":"MODES?","n":0}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,POWER,0,1*AB","expect":{"board":"BOARDA","cap":"LIGHT","verb":"POWER","n":0,"on":1}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,POWER,*,0*89","expect":{"board":"BOARDA","cap":"LIGHT","verb":"POWER","n":"*","on":0}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,BRIGHT,*,75*C7","expect":{"board":"BOARDA","cap":"LIGHT","verb":"BRIGHT","n":"*","percent":75}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,COLOR,1,00FF80*AB","expect":{"board":"BOARDA","cap":"LIGHT","verb":"COLOR","n":1,"color":"00FF80"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,COLOR,*,FFFFFF*F0","expect":{"board":"BOARDA","cap":"LIGHT","verb":"COLOR","n":"*","color":"FFFFFF"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,MODE,0,3*28","expect":{"board":"BOARDA","cap":"LIGHT","verb":"MODE","n":0,"mode":3}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,MODE,0,R*08","expect":{"board":"BOARDA","cap":"LIGHT","verb":"MODE","n":0,"mode":"R"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,MOVE,3,101%*07","error":{"verb":"MOVE","n":3,"reason":"range"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,MOVE,3*98","error":{"verb":"MOVE","n":3,"reason":"syntax"}}
 {"dir":"request","line":"CAPI,BOARDA,SERVO,MOVE,3,0150*45","error":{"verb":"MOVE","n":3,"reason":"syntax"}}
@@ -71,6 +81,14 @@
 {"dir":"request","line":"CAPI,BOARDA,SERVO,WIGGLE,3*FB","error":{"verb":"WIGGLE","n":null,"reason":"unknown"}}
 {"dir":"request","line":"CAPI,BOARDA,LASER,LIST?*29","error":{"verb":"LIST?","n":null,"reason":"unknown"}}
 {"dir":"request","line":"CAPI,BOARDA,SYS,LIST?*C0","error":{"verb":"LIST?","n":null,"reason":"unknown"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,POWER,0,2*A2","error":{"verb":"POWER","n":0,"reason":"range"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,BRIGHT,0,101*1F","error":{"verb":"BRIGHT","n":0,"reason":"range"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,COLOR,0,ff0000*E3","error":{"verb":"COLOR","n":0,"reason":"syntax"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,COLOR,0,FFF*A9","error":{"verb":"COLOR","n":0,"reason":"syntax"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,MODE,*,1*03","error":{"verb":"MODE","n":null,"reason":"syntax"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,MODE,0,255*5E","error":{"verb":"MODE","n":0,"reason":"range"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,MODE,0,X*3E","error":{"verb":"MODE","n":0,"reason":"syntax"}}
+{"dir":"request","line":"CAPI,BOARDA,LIGHT,MODES?,**C0","error":{"verb":"MODES?","n":null,"reason":"syntax"}}
 {"dir":"request","line":"CAPI,OTHER,SERVO,LIST?*0B","ignore":true}
 {"dir":"request","line":"CAPI,*,SERVO,LIST?*42","ignore":true}
 {"dir":"request","line":"CAPI,*,SYS,REBOOT*01","ignore":true}
@@ -123,6 +141,18 @@
 {"dir":"reply","line":"CAPI,BOARDA,SYS,OK,STOP,-*F9","expect":{"board":"BOARDA","cap":"SYS","kind":"OK","verb":"STOP","n":null}}
 {"dir":"reply","line":"CAPI,BOARDA,SYS,ERR,STOP,-,interlock*CD","expect":{"board":"BOARDA","cap":"SYS","kind":"ERR","verb":"STOP","n":null,"reason":"interlock"}}
 {"dir":"reply","line":"CAPI,BOARDA,SYS,OK,REBOOT,-*D5","expect":{"board":"BOARDA","cap":"SYS","kind":"OK","verb":"REBOOT","n":null}}
+{"dir":"reply","line":"CAPI,BOARDA,CAPS,CAP,LIGHT,1,4*2F","expect":{"board":"BOARDA","cap":"CAPS","kind":"CAP","name":"LIGHT","version":1,"count":4}}
+{"dir":"reply","line":"CAPI,BOARDA,LIGHT,REC,0,Body/DataPanel,PBCMR,on,75,00FF80,2,7,Data Panel*6E","expect":{"board":"BOARDA","cap":"LIGHT","kind":"REC","n":0,"group":"Body/DataPanel","flags":"PBCMR","state":"on","brightness":75,"color":"00FF80","mode":2,"mode_count":7,"label":"Data Panel"}}
+{"dir":"reply","line":"CAPI,BOARDA,LIGHT,REC,1,Head/Periscope,PMR,off,,,0,8,Light Kit*D8","expect":{"board":"BOARDA","cap":"LIGHT","kind":"REC","n":1,"group":"Head/Periscope","flags":"PMR","state":"off","brightness":null,"color":null,"mode":0,"mode_count":8,"label":"Light Kit"}}
+{"dir":"reply","line":"CAPI,BOARDA,LIGHT,REC,2,,P,dimming,,,,0,Zone 2*46","expect":{"board":"BOARDA","cap":"LIGHT","kind":"REC","n":2,"group":"","flags":"P","state":"unknown","brightness":null,"color":null,"mode":null,"mode_count":0,"label":"Zone 2"}}
+{"dir":"reply","line":"CAPI,BOARDA,LIGHT,REC,3,,P,fault,,,,0,Zone 3,extra*E2","expect":{"board":"BOARDA","cap":"LIGHT","kind":"REC","n":3,"group":"","flags":"P","state":"fault","brightness":null,"color":null,"mode":null,"mode_count":0,"label":"Zone 3"}}
+{"dir":"reply","line":"CAPI,BOARDA,LIGHT,MODE,0,2,Obi Wan*50","expect":{"board":"BOARDA","cap":"LIGHT","kind":"MODE","n":0,"m":2,"label":"Obi Wan"}}
+{"dir":"reply","line":"CAPI,BOARDA,LIGHT,OK,POWER,-*19","expect":{"board":"BOARDA","cap":"LIGHT","kind":"OK","verb":"POWER","n":null}}
+{"dir":"reply","line":"CAPI,BOARDA,LIGHT,OK,COLOR,1*E9","expect":{"board":"BOARDA","cap":"LIGHT","kind":"OK","verb":"COLOR","n":1}}
+{"dir":"reply","line":"CAPI,BOARDA,LIGHT,ERR,MODE,0,range*3E","expect":{"board":"BOARDA","cap":"LIGHT","kind":"ERR","verb":"MODE","n":0,"reason":"range"}}
+{"dir":"reply","line":"CAPI,BOARDA,LIGHT,REC,0,,P,on,,ff0000,,0,Bad*16","ignore":true}
+{"dir":"reply","line":"CAPI,BOARDA,LIGHT,MODE,0,0,*23","ignore":true}
+{"dir":"reply","line":"CAPI,BOARDA,SERVO,MODE,0,0,Bad*32","ignore":true}
 {"dir":"reply","line":"CAPI,BOARDA,SERVO,ERR,MOVE,3,jammed*F0","expect":{"board":"BOARDA","cap":"SERVO","kind":"ERR","verb":"MOVE","n":3,"reason":"jammed"}}
 {"dir":"reply","line":"CAPI,BOARDA,SERVO,END*E3","expect":{"board":"BOARDA","cap":"SERVO","kind":"END"}}
 {"dir":"reply","line":"CAPI,BOARDA,CMD,REC,4,2500,:SE01*B4","expect":{"board":"BOARDA","cap":"CMD","kind":"REC","n":4,"duration_ms":2500,"command":":SE01"}}

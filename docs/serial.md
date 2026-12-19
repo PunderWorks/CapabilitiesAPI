@@ -378,6 +378,25 @@ readers. `min` and `max` are optional signed 32-bit decimal integers.
 
 All `SYS` verbs are writes and run only at CAN `index` 0. Unsupported verbs return `unknown`.
 
+## LIGHT (version 1)
+
+| Request | Reply |
+|---|---|
+| `CAPI,<b>,LIGHT,LIST?` | A `REC` line per zone, then `END` |
+| `CAPI,<b>,LIGHT,LIST?,<n>` | Zone `n`'s `REC` line, then `END` |
+| `CAPI,<b>,LIGHT,MODES?,<n>` | `MODE` lines for zone `n`, then `END` |
+| `CAPI,<b>,LIGHT,POWER,<n or *>,<0\|1>` | `OK` or `ERR` |
+| `CAPI,<b>,LIGHT,BRIGHT,<n or *>,<0-100>` | `OK` or `ERR` |
+| `CAPI,<b>,LIGHT,COLOR,<n or *>,<RRGGBB>` | `OK` or `ERR` |
+| `CAPI,<b>,LIGHT,MODE,<n>,<m or R>` | `OK` or `ERR` |
+
+```
+CAPI,<b>,LIGHT,REC,<n>,<group>,<flags>,<state>,<brightness>,<color>,<mode>,<mode_count>,<label>
+CAPI,<b>,LIGHT,MODE,<n>,<m>,<label>
+```
+
+`color` is always 6 uppercase hex digits (`000000`–`FFFFFF`) when present, or empty.
+
 ## Worst-case lengths
 
 With every field at its limit, the longest board id (6 characters) and the checksum:
@@ -393,6 +412,9 @@ With every field at its limit, the longest board id (6 characters) and the check
 | `SERVO,REC` reply, with all 26 flag letters | 154 | 179 |
 | `CMD,REC` reply, with `group` and 26 flag letters | 152 | 179 |
 | `CMD,ARG` reply, with 26 flag letters, full signed bounds, default and detail | 176 | 179 |
+| `LIGHT,COLOR` request | 37 | 63 |
+| `LIGHT,REC` reply, with 26 flag letters | 134 | 179 |
+| `LIGHT,MODE` reply | 58 | 179 |
 | `DESC` reply with `n` | 156 | 179 |
 | `CAPS,PREFIX` reply, 16-char prefix and 26 flag letters | 70 | 179 |
 
@@ -433,7 +455,7 @@ request is then 64 bytes, and a full reply 180 bytes (26 frames).
     on demand, so it keeps no state between calls.
   - Lines are built when asked for, so a `state` read on page 3 is the state at that moment.
 - **Writes run once:**
-  - A write (SET, SAVE, RESET, MOVE, MOVES, HOME, RELAX, STOP, REBOOT) always has a one-line reply (or none for broadcast `CAPI,*,SYS,STOP`), so a client never
+  - A write (SET, SAVE, RESET, MOVE, MOVES, HOME, RELAX, STOP, REBOOT, POWER, BRIGHT, COLOR, MODE) always has a one-line reply (or none for broadcast `CAPI,*,SYS,STOP`), so a client never
     asks for it at a later index.
   - A board carries out a write only at index 0, and answers a write at any other index with an
     empty line, without carrying it out.

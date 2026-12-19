@@ -139,6 +139,66 @@ class FakeSystem : public SystemHandler {
   }
 };
 
+class FakeLights : public LightHandler {
+ public:
+  uint8_t power = 0;
+  uint8_t bright = 50;
+  uint32_t color = 0x00FF80;
+  uint8_t mode = 1;
+  bool lastRandom = false;
+  int calls = 0;
+
+  uint8_t lightCount() override { return 2; }
+  void lightRecord(uint8_t index, LightRecord& record) override {
+    if (index == 0) {
+      record.group = Span::of("Body/DataPanel");
+      record.flags = Span::of("PBCMR");
+      record.state = power ? LightState::kOn : LightState::kOff;
+      record.hasBrightness = true;
+      record.brightness = bright;
+      record.hasColor = true;
+      record.color = color;
+      record.hasMode = true;
+      record.mode = mode;
+      record.modeCount = 3;
+      record.label = Span::of("Data Panel");
+    } else {
+      record.group = Span::of("Head/Periscope");
+      record.flags = Span::of("PM");
+      record.state = LightState::kOff;
+      record.hasMode = true;
+      record.mode = 0;
+      record.modeCount = 2;
+      record.label = Span::of("Light Kit");
+    }
+  }
+  Span lightModeName(uint8_t, uint8_t modeIndex) override {
+    static const char* const kNames[] = {"Off", "Obi Wan", "Sith"};
+    return Span::of(kNames[modeIndex]);
+  }
+  Result setLightPower(uint8_t, bool on) override {
+    ++calls;
+    power = on ? 1 : 0;
+    return Result::success();
+  }
+  Result setLightBrightness(uint8_t, uint8_t percent) override {
+    ++calls;
+    bright = percent;
+    return Result::success();
+  }
+  Result setLightColor(uint8_t, uint32_t rgb) override {
+    ++calls;
+    color = rgb;
+    return Result::success();
+  }
+  Result setLightMode(uint8_t, uint8_t modeIndex, bool random) override {
+    ++calls;
+    lastRandom = random;
+    if (!random) mode = modeIndex;
+    return Result::success();
+  }
+};
+
 BoardDescription description(const char* text, uint8_t flags, const char* prefixes = nullptr) {
   return BoardDescription{"BOARDA", "Board A", "ESP32-C3", "2.0.0+g3d811a2", "2026-12-01", text, flags, prefixes};
 }
@@ -283,6 +343,73 @@ void test_rich_commands_and_sys(void) {
   EmptySystem emptySys;
   board.setSystemHandler(&emptySys);
   TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SYS,ERR,REBOOT,-,unknown", ask(board, "CAPI,BOARDA,SYS,REBOOT"));
+}
+
+void test_lights(void) {
+  FakeLights lights;
+  Board board(description("", 0), nullptr, nullptr, 5);
+  board.setLightHandler(&lights);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,5,0,Board A|"
+      "CAPI,BOARDA,CAPS,CAP,LIGHT,1,2|CAPI,BOARDA,CAPS,END",
+      ask(board, "CAPI,BOARDA,CAPS?"));
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,LIGHT,REC,0,Body/DataPanel,PBCMR,off,50,00FF80,1,3,Data Panel|"
+      "CAPI,BOARDA,LIGHT,REC,1,Head/Periscope,PM,off,,,0,2,Light Kit|"
+      "CAPI,BOARDA,LIGHT,END",
+      ask(board, "CAPI,BOARDA,LIGHT,LIST?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,ERR,LIST?,2,index",
+                           ask(board, "CAPI,BOARDA,LIGHT,LIST?,2"));
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,LIGHT,MODE,0,0,Off|CAPI,BOARDA,LIGHT,MODE,0,1,Obi Wan|"
+      "CAPI,BOARDA,LIGHT,MODE,0,2,Sith|CAPI,BOARDA,LIGHT,END",
+      ask(board, "CAPI,BOARDA,LIGHT,MODES?,0"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,ERR,MODES?,2,index",
+                           ask(board, "CAPI,BOARDA,LIGHT,MODES?,2"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,OK,POWER,-",
+                           ask(board, "CAPI,BOARDA,LIGHT,POWER,*,1*8E"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,OK,BRIGHT,0",
+                           ask(board, "CAPI,BOARDA,LIGHT,BRIGHT,0,80"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,OK,COLOR,0",
+                           ask(board, "CAPI,BOARDA,LIGHT,COLOR,0,FF00AA"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,OK,MODE,0",
+                           ask(board, "CAPI,BOARDA,LIGHT,MODE,0,2"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,OK,MODE,0",
+                           ask(board, "CAPI,BOARDA,LIGHT,MODE,0,R"));
+  TEST_ASSERT_TRUE(lights.lastRandom);
+  TEST_ASSERT_EQUAL(5, board.configRev());
+  TEST_ASSERT_FALSE(board.dirty());
+  // Zone 1 lacks flag R; mode 3 >= modeCount (3).
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,ERR,MODE,1,unknown",
+                           ask(board, "CAPI,BOARDA,LIGHT,MODE,1,R"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,ERR,MODE,0,range",
+                           ask(board, "CAPI,BOARDA,LIGHT,MODE,0,3"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,ERR,POWER,2,index",
+                           ask(board, "CAPI,BOARDA,LIGHT,POWER,2,1"));
+  // Write-once: line 1 does not repeat write.
+  int calls = lights.calls;
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,LIGHT,POWER,0,0", 1));
+  TEST_ASSERT_EQUAL(calls, lights.calls);
+  // Default LightHandler returns unknown.
+  class BareLights : public LightHandler {
+   public:
+    uint8_t lightCount() override { return 1; }
+    void lightRecord(uint8_t, LightRecord& r) override {
+      r.flags = Span::of("PBCMR");
+      r.state = LightState::kOff;
+      r.modeCount = 1;
+    }
+  };
+  BareLights bare;
+  board.setLightHandler(&bare);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,ERR,POWER,0,unknown",
+                           ask(board, "CAPI,BOARDA,LIGHT,POWER,0,1"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,ERR,BRIGHT,0,unknown",
+                           ask(board, "CAPI,BOARDA,LIGHT,BRIGHT,0,50"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,ERR,COLOR,0,unknown",
+                           ask(board, "CAPI,BOARDA,LIGHT,COLOR,0,FFFFFF"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,LIGHT,ERR,MODE,0,unknown",
+                           ask(board, "CAPI,BOARDA,LIGHT,MODE,0,0"));
 }
 
 void test_list_servos(void) {
@@ -567,6 +694,7 @@ int main(int, char**) {
   RUN_TEST(test_discovery);
   RUN_TEST(test_command_prefixes);
   RUN_TEST(test_rich_commands_and_sys);
+  RUN_TEST(test_lights);
   RUN_TEST(test_list_servos);
   RUN_TEST(test_list_commands);
   RUN_TEST(test_writes);

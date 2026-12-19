@@ -103,6 +103,26 @@ void LineWriter::hex(uint32_t value) {
   while (count > 0) append(digits[--count]);
 }
 
+void LineWriter::rgb(uint32_t value) {
+  static const char kHexDigits[] = "0123456789ABCDEF";
+  if (value > 0xFFFFFFUL) {
+    ok_ = false;
+    return;
+  }
+  append(',');
+  for (int shift = 20; shift >= 0; shift -= 4) {
+    append(kHexDigits[(value >> shift) & 0x0F]);
+  }
+}
+
+void LineWriter::optionalRgb(bool present, uint32_t value) {
+  if (present) {
+    rgb(value);
+  } else {
+    append(',');
+  }
+}
+
 size_t LineWriter::finish() {
   if (!ok_) return 0;
   writeChecksum(buffer_, length_, buffer_ + length_);

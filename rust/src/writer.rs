@@ -144,6 +144,27 @@ impl<'b> LineWriter<'b> {
         self.digits(value, 16);
     }
 
+    /// Appends `,` and 6 uppercase hex digits (`RRGGBB`). Fails if `value > 0xFFFFFF`.
+    pub fn rgb(&mut self, value: u32) {
+        const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+        if value > 0x00FF_FFFF {
+            self.ok = false;
+            return;
+        }
+        self.append(b',');
+        for shift in [20, 16, 12, 8, 4, 0] {
+            self.append(DIGITS[((value >> shift) & 0x0F) as usize]);
+        }
+    }
+
+    /// Appends `,` and 6 uppercase hex digits, or only `,` for `None`.
+    pub fn optional_rgb(&mut self, value: Option<u32>) {
+        match value {
+            Some(value) => self.rgb(value),
+            None => self.append(b','),
+        }
+    }
+
     /// Marks the line invalid, for a caller that finds a bad value.
     pub fn fail(&mut self) {
         self.ok = false;
@@ -190,20 +211,25 @@ mod tests {
         line.signed_number(i32::MIN);
         line.optional_signed_number(None);
         line.optional_signed_number(Some(42));
+        line.rgb(0x00_0F_A0);
+        line.optional_rgb(None);
         line.free_text("a, b");
         line.field("*ON");
         let length = line.finish();
-        assert!(written(&buffer, length).starts_with("CAPI,1F,0,,4294967295,-2147483648,,42,a, b,*ON*"));
+        assert!(
+            written(&buffer, length).starts_with("CAPI,1F,0,,4294967295,-2147483648,,42,000FA0,,a, b,*ON*")
+        );
     }
 
     #[test]
     fn refuses_bad_fields() {
         let mut buffer = [0u8; 64];
-        let cases: [fn(&mut LineWriter); 5] = [
+        let cases: [fn(&mut LineWriter); 6] = [
             |line| line.field("a,b"),
             |line| line.field("\t"),
             |line| line.field("a*"),
             |line| line.free_text("\t"),
+            |line| line.rgb(0x0100_0000),
             |line| line.fail(),
         ];
         for case in cases {

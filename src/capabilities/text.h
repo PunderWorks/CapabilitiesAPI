@@ -59,6 +59,9 @@ NumberStatus parseSignedDecimal(Span text, int32_t min, int32_t max, int32_t& va
 // 1 to 8 uppercase hex digits, as legacy_mask is written.
 bool parseHex(Span text, uint32_t& value);
 
+// Exactly 6 uppercase hex digits (RRGGBB), returning 0x000000..0xFFFFFF.
+bool parseRgb(Span text, uint32_t& value);
+
 bool isPrintable(const char* text, size_t size);
 
 // Board id: 1-6 characters, A-Z0-9.

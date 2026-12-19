@@ -40,6 +40,9 @@ struct Request {
   uint16_t ms;
   MoveEasing easing;  // MOVE, MOVES (default kLinear)
 
+  uint32_t color;     // LIGHT,COLOR: 0x000000..0xFFFFFF
+  bool randomMode;    // LIGHT,MODE,<n>,R
+
   ErrorReason reason;  // when parsing gives RequestStatus::kError
 };
 

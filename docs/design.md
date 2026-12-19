@@ -240,6 +240,15 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
 - **Compatibility:** all additions are compatible with protocol 1 and `CMD` 1. Formatters omit
   empty trailing fields so existing lines stay unchanged.
 
+### Lighting zones (`LIGHT` v1)
+
+- **Decision:** add `LIGHT` v1 (`CAP,LIGHT,1,<count>`) with indexed zones supporting power/blackout
+  (`POWER`), brightness (`BRIGHT`), RGB color (`COLOR`), and discrete/random modes (`MODE`, `MODES?`).
+- **Why:** both multi-zone RGB LED panel controllers (e.g. Data Panel / CBI) and discrete mode light
+  kits (e.g. periscope ABC parallel modes) fit one compact capability, giving controllers native
+  sliders, color pickers, blackout toggles, and mode pickers without overloading `CMD`. Keeping mode
+  labels behind `MODES?,<n>` keeps `LIGHT,LIST?` fast on low-bandwidth links.
+
 ### How the definition is written
 
 - **The definition:** a prose spec ([model.md](model.md), [serial.md](serial.md)) and shared test

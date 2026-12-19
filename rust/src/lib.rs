@@ -49,23 +49,23 @@ mod text;
 mod writer;
 
 pub use board::{
-    Answer, Board, BoardDescription, CommandHandler, FlagCapabilities, NoCommands, NoServos, NoSystem,
-    ServoHandler, ServoMove, SystemHandler, move_duration_ms, percent_to_us,
+    Answer, Board, BoardDescription, CommandHandler, FlagCapabilities, LightHandler, NoCommands, NoLights,
+    NoServos, NoSystem, ServoHandler, ServoMove, SystemHandler, move_duration_ms, percent_to_us,
 };
 pub use checksum::{ChecksumStatus, check_checksum, crc8, write_checksum};
 pub use link::{BoardLink, BoardLinkSink, MAX_ROLL_CALL_DELAY_MS, NO_PATH};
 pub use protocol::*;
 pub use reply::{
-    BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, Reply, ReplyBody, ServoRecord, format_reply,
-    parse_reply,
+    BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, LightModeRecord, LightRecord, Reply,
+    ReplyBody, ServoRecord, format_reply, parse_reply,
 };
 pub use request::{
-    Index, MoveTarget, ParsedRequest, Request, RequestBody, RequestError, ServoSetting, format_request,
-    parse_request,
+    Index, LightModeTarget, MoveTarget, ParsedRequest, Request, RequestBody, RequestError, ServoSetting,
+    format_request, parse_request,
 };
 pub use text::{
     FieldReader, NumberError, is_printable, is_valid_board_id, is_valid_capability_name, is_valid_channel,
     is_valid_date, is_valid_flags, is_valid_group, is_valid_key, is_valid_label, is_valid_nonce,
-    is_valid_prefix, is_valid_text, parse_decimal, parse_hex, parse_signed_decimal,
+    is_valid_prefix, is_valid_text, parse_decimal, parse_hex, parse_rgb, parse_signed_decimal,
 };
 pub use writer::LineWriter;

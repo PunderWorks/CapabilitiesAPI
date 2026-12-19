@@ -2,14 +2,14 @@
 
 use crate::checksum::{ChecksumStatus, check_checksum};
 use crate::protocol::{
-    ArgType, Capability, ErrorReason, MAX_ARG_DEFAULT_LENGTH, MAX_ARG_DETAIL_LENGTH, MAX_BOARD_TYPE_LENGTH,
-    MAX_COMMAND_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FIRMWARE_LENGTH, MAX_INDEX, MAX_NAME_LENGTH,
-    MAX_REPLY_LENGTH, ReplyKind, ServoState,
+    ArgType, Capability, ErrorReason, LightState, MAX_ARG_DEFAULT_LENGTH, MAX_ARG_DETAIL_LENGTH,
+    MAX_BOARD_TYPE_LENGTH, MAX_COMMAND_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FIRMWARE_LENGTH, MAX_INDEX,
+    MAX_NAME_LENGTH, MAX_REPLY_LENGTH, ReplyKind, ServoState,
 };
 use crate::text::{
     FieldReader, is_printable, is_valid_board_id, is_valid_capability_name, is_valid_channel, is_valid_date,
     is_valid_flags, is_valid_group, is_valid_key, is_valid_label, is_valid_nonce, is_valid_prefix,
-    is_valid_text, parse_decimal, parse_hex, parse_signed_decimal,
+    is_valid_text, parse_decimal, parse_hex, parse_rgb, parse_signed_decimal,
 };
 use crate::writer::LineWriter;
 
@@ -111,6 +111,40 @@ pub struct CommandArgRecord<'a> {
     pub detail: &'a str,
 }
 
+/// One lighting zone, from a `LIGHT,REC` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LightRecord<'a> {
+    /// Zone index.
+    pub index: u8,
+    /// Group path, or empty.
+    pub group: &'a str,
+    /// Flag letters (`P` power, `B` brightness, `C` color, `M` modes, `R` random).
+    pub flags: &'a str,
+    /// Current state.
+    pub state: LightState,
+    /// Optional brightness percentage (`0..=100`).
+    pub brightness: Option<u8>,
+    /// Optional RGB color (`0x000000..=0xFFFFFF`).
+    pub color: Option<u32>,
+    /// Optional active mode index.
+    pub mode: Option<u8>,
+    /// How many named modes the zone has.
+    pub mode_count: u8,
+    /// Zone label.
+    pub label: &'a str,
+}
+
+/// One named mode of a lighting zone, from a `LIGHT,MODE` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LightModeRecord<'a> {
+    /// Owning zone index.
+    pub zone_index: u8,
+    /// Mode index within the zone.
+    pub mode_index: u8,
+    /// Mode name (`1..=24` chars).
+    pub label: &'a str,
+}
+
 /// What a reply line says, by kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplyBody<'a> {
@@ -138,6 +172,10 @@ pub enum ReplyBody<'a> {
     Command(CommandRecord<'a>),
     /// `ARG` of CMD.
     CommandArg(CommandArgRecord<'a>),
+    /// `REC` of LIGHT.
+    Light(LightRecord<'a>),
+    /// `MODE` of LIGHT.
+    LightMode(LightModeRecord<'a>),
     /// `OK`: a write was carried out.
     Ok {
         /// The request's verb, as received.
@@ -175,8 +213,9 @@ impl ReplyBody<'_> {
             ReplyBody::Header(_) => ReplyKind::Header,
             ReplyBody::Description { .. } => ReplyKind::Description,
             ReplyBody::Capability(_) => ReplyKind::Capability,
-            ReplyBody::Servo(_) | ReplyBody::Command(_) => ReplyKind::Record,
+            ReplyBody::Servo(_) | ReplyBody::Command(_) | ReplyBody::Light(_) => ReplyKind::Record,
             ReplyBody::CommandArg(_) => ReplyKind::Arg,
+            ReplyBody::LightMode(_) => ReplyKind::Mode,
             ReplyBody::Ok { .. } => ReplyKind::Ok,
             ReplyBody::Error { .. } => ReplyKind::Error,
             ReplyBody::End => ReplyKind::End,
@@ -401,6 +440,49 @@ fn read_command_arg<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
     }))
 }
 
+fn optional_rgb(fields: &mut FieldReader) -> Result<Option<u32>, Malformed> {
+    match fields.next() {
+        None | Some("") => Ok(None),
+        Some(text) => parse_rgb(text).map(Some).ok_or(Malformed),
+    }
+}
+
+fn read_light<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
+    let index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let group = fields.next().filter(|group| is_valid_group(group))?;
+    let flags = fields.next().filter(|flags| is_valid_flags(flags))?;
+    let state = LightState::from_name(fields.next().filter(|state| !state.is_empty())?);
+    let brightness = optional(fields, 100).ok()?;
+    let color = optional_rgb(fields).ok()?;
+    let mode = optional(fields, u32::from(MAX_INDEX)).ok()?;
+    let mode_count = number(fields, 0, u32::from(MAX_INDEX))?;
+    let label = fields.next().filter(|label| is_valid_label(label))?;
+    Some(ReplyBody::Light(LightRecord {
+        index,
+        group,
+        flags,
+        state,
+        brightness,
+        color,
+        mode,
+        mode_count,
+        label,
+    }))
+}
+
+fn read_light_mode<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
+    let zone_index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let mode_index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let label = fields
+        .next()
+        .filter(|label| !label.is_empty() && is_valid_label(label))?;
+    Some(ReplyBody::LightMode(LightModeRecord {
+        zone_index,
+        mode_index,
+        label,
+    }))
+}
+
 fn read_body<'a>(
     fields: &mut FieldReader<'a>,
     capability: Capability,
@@ -424,12 +506,17 @@ fn read_body<'a>(
         ReplyKind::Record => match capability {
             Capability::Servo => read_servo(fields),
             Capability::Cmd => read_command(fields),
+            Capability::Light => read_light(fields),
             Capability::Caps | Capability::Sys => None,
         },
         ReplyKind::Arg if capability == Capability::Cmd => read_command_arg(fields),
-        ReplyKind::Here | ReplyKind::Header | ReplyKind::Capability | ReplyKind::Prefix | ReplyKind::Arg => {
-            None
-        }
+        ReplyKind::Mode if capability == Capability::Light => read_light_mode(fields),
+        ReplyKind::Here
+        | ReplyKind::Header
+        | ReplyKind::Capability
+        | ReplyKind::Prefix
+        | ReplyKind::Arg
+        | ReplyKind::Mode => None,
         ReplyKind::Ok => {
             let verb = fields.next()?;
             let index = echoed_index(fields).ok()?;
@@ -547,6 +634,49 @@ fn write_info(line: &mut LineWriter, info: &BoardInfo, header: bool) {
     }
 }
 
+fn write_command_arg(line: &mut LineWriter, capability: Option<Capability>, arg: &CommandArgRecord) {
+    if capability != Some(Capability::Cmd) || !is_valid_key(arg.name) || !is_valid_flags(arg.flags) {
+        line.fail();
+    }
+    write_index(line, arg.command_index);
+    write_index(line, arg.arg_index);
+    line.field(arg.name);
+    match arg.arg_type.name() {
+        Some(name) => line.field(name),
+        None => line.fail(),
+    }
+    line.field(arg.flags);
+    line.optional_signed_number(arg.min);
+    line.optional_signed_number(arg.max);
+    write_text(line, arg.default_value, 0, MAX_ARG_DEFAULT_LENGTH);
+    write_text(line, arg.detail, 0, MAX_ARG_DETAIL_LENGTH);
+}
+
+fn write_light(line: &mut LineWriter, capability: Option<Capability>, light: &LightRecord) {
+    if capability != Some(Capability::Light)
+        || !is_valid_group(light.group)
+        || !is_valid_flags(light.flags)
+        || light.brightness.is_some_and(|b| b > 100)
+        || light.mode.is_some_and(|m| m > MAX_INDEX)
+        || light.mode_count > MAX_INDEX
+        || !is_valid_label(light.label)
+    {
+        line.fail();
+    }
+    write_index(line, light.index);
+    line.field(light.group);
+    line.field(light.flags);
+    match light.state.name() {
+        Some(state) => line.field(state),
+        None => line.fail(),
+    }
+    line.optional_number(light.brightness.map(u32::from));
+    line.optional_rgb(light.color);
+    line.optional_number(light.mode.map(u32::from));
+    line.number(u32::from(light.mode_count));
+    line.field(light.label);
+}
+
 fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &ReplyBody) {
     let caps = capability == Some(Capability::Caps);
     let needs = |line: &mut LineWriter, ok: bool| {
@@ -608,23 +738,16 @@ fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &Repl
                 line.field(command.group);
             }
         }
-        ReplyBody::CommandArg(arg) => {
+        ReplyBody::CommandArg(arg) => write_command_arg(line, capability, arg),
+        ReplyBody::Light(light) => write_light(line, capability, light),
+        ReplyBody::LightMode(mode) => {
             needs(
                 line,
-                capability == Some(Capability::Cmd) && is_valid_key(arg.name) && is_valid_flags(arg.flags),
+                capability == Some(Capability::Light) && !mode.label.is_empty() && is_valid_label(mode.label),
             );
-            write_index(line, arg.command_index);
-            write_index(line, arg.arg_index);
-            line.field(arg.name);
-            match arg.arg_type.name() {
-                Some(name) => line.field(name),
-                None => line.fail(),
-            }
-            line.field(arg.flags);
-            line.optional_signed_number(arg.min);
-            line.optional_signed_number(arg.max);
-            write_text(line, arg.default_value, 0, MAX_ARG_DEFAULT_LENGTH);
-            write_text(line, arg.detail, 0, MAX_ARG_DETAIL_LENGTH);
+            write_index(line, mode.zone_index);
+            write_index(line, mode.mode_index);
+            line.field(mode.label);
         }
         ReplyBody::Ok { verb, index } => {
             line.field(verb);

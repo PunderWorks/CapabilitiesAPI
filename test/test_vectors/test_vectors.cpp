@@ -17,7 +17,8 @@ using namespace capabilities;
 namespace {
 
 const char kBoardId[] = "BOARDA";
-const uint8_t kCapabilities = kServoCapability | kCmdCapability | kSysCapability;
+const uint8_t kCapabilities =
+    kServoCapability | kCmdCapability | kSysCapability | kLightCapability;
 
 // Builds the canonical `key=value;...` form vector_header.py writes.
 class Items {
@@ -51,6 +52,17 @@ class Items {
       raw(key, "null");
     } else {
       text(key, value);
+    }
+  }
+  void rgb(const char* key, uint32_t value) {
+    snprintf(items_[count_++], sizeof(items_[0]), "%s=%06lX", key,
+             static_cast<unsigned long>(value));
+  }
+  void nullableRgb(const char* key, bool present, uint32_t value) {
+    if (present) {
+      rgb(key, value);
+    } else {
+      raw(key, "null");
     }
   }
   void flag(const char* key, bool value) { raw(key, value ? "true" : "false"); }
@@ -116,6 +128,16 @@ void renderRequest(const Request& r, Items& items) {
     items.nullable("ms", r.hasMs, r.ms);
     if (r.easing != MoveEasing::kLinear) items.raw("easing", moveEasingName(r.easing));
   }
+  if (r.verb == Verb::kPower) items.number("on", r.value);
+  if (r.verb == Verb::kBright) items.number("percent", r.value);
+  if (r.verb == Verb::kColor) items.rgb("color", r.color);
+  if (r.verb == Verb::kMode) {
+    if (r.randomMode) {
+      items.raw("mode", "R");
+    } else {
+      items.number("mode", r.value);
+    }
+  }
 }
 
 void renderError(const Request& r, Items& items) {
@@ -170,6 +192,17 @@ void renderReply(const Reply& r, Items& items) {
         items.nullable("accel", s.hasAccel, s.accel);
         items.raw("state", s.state == ServoState::kUnknown ? "unknown" : servoStateName(s.state));
         items.text("label", s.label);
+      } else if (r.capability == Capability::kLight) {
+        const LightRecord& l = r.light;
+        items.number("n", l.index);
+        items.text("group", l.group);
+        items.text("flags", l.flags);
+        items.raw("state", l.state == LightState::kUnknown ? "unknown" : lightStateName(l.state));
+        items.nullable("brightness", l.hasBrightness, l.brightness);
+        items.nullableRgb("color", l.hasColor, l.color);
+        items.nullable("mode", l.hasMode, l.mode);
+        items.number("mode_count", l.modeCount);
+        items.text("label", l.label);
       } else {
         const CommandRecord& c = r.command;
         items.number("n", c.index);
@@ -203,6 +236,11 @@ void renderReply(const Reply& r, Items& items) {
     case ReplyKind::kPrefix:
       items.text("prefix", r.text);
       if (!r.flags.empty()) items.text("flags", r.flags);
+      break;
+    case ReplyKind::kMode:
+      items.number("n", r.lightMode.zoneIndex);
+      items.number("m", r.lightMode.modeIndex);
+      items.text("label", r.lightMode.label);
       break;
   }
 }
@@ -298,7 +336,10 @@ void test_replies(void) {
                           reply.servo.state == ServoState::kUnknown;
       bool unknownArgType = reply.kind == ReplyKind::kArg &&
                             reply.arg.type == ArgType::kUnknown;
-      if (!unknownState && !unknownArgType) {
+      bool unknownLightState = reply.kind == ReplyKind::kRecord &&
+                               reply.capability == Capability::kLight &&
+                               reply.light.state == LightState::kUnknown;
+      if (!unknownState && !unknownArgType && !unknownLightState) {
         char formatted[kReplyBufferSize];
         TEST_ASSERT_NOT_EQUAL_MESSAGE(0, formatReply(reply, formatted, sizeof(formatted)), where);
         // Formatting then parsing again reads the same.

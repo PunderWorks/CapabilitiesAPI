@@ -109,6 +109,7 @@ Each **capability** entry:
 | `SERVO` | 1 | servos | Lists servos and lets a client move and configure them. [Below](#servo). |
 | `CMD` | 1 | commands | Lists the serial commands the board accepts. [Below](#cmd). |
 | `SYS` | 1 | none | Board-level control: emergency stop (`STOP`), `SAVE`, `RESET`, `REBOOT`. [Below](#sys). |
+| `LIGHT` | 1 | light zones | Lists lighting zones and controls power/blackout, brightness, RGB color, and modes. [Below](#light). |
 | `OTA` | 1 | none | Flag: the board can be updated over Wi-Fi, in its own way. How is not specified |
 | `CANFW` | 1 | none | Flag: the board takes firmware over CAN, so a client can flash it over the bus |
 | `WIFIAP` | 1 | none | Flag: the board can run a Wi-Fi access point |
@@ -262,6 +263,41 @@ Board-level control outside any specific hardware capability.
 | `REBOOT` | Replies `OK` then reboots the board |
 
 Unsupported verbs return `unknown`.
+
+## LIGHT
+
+Lighting zones: multi-zone RGB/brightness/blackout panels and discrete mode light kits.
+
+| Field | Type | Limits | Meaning |
+|---|---|---|---|
+| `n` | integer | 0–254 | Zone index, stable |
+| `group` | path | 0–28 chars, `A-Za-z0-9 _-` and `/` between parts | Where it is, e.g. `Head/Periscope`, `Body/DataPanel` |
+| `flags` | set of letters | `A-Z`, each at most once | `P` power/blackout, `B` brightness 0–100, `C` RGB color, `M` modes, `R` random mode. Unknown flags ignored |
+| `state` | enum | `off`, `on`, `fault` | Unknown state reads as `unknown` |
+| `brightness` | integer, optional | 0–100 | Current brightness percentage |
+| `color` | rgb, optional | 6 uppercase hex digits `RRGGBB` | Current RGB color |
+| `mode` | integer, optional | 0–254 | Active mode index |
+| `mode_count` | integer | 0–254 | How many named modes the zone has |
+| `label` | text | 0–24 chars, not `,` `;` `=` `@` `*` | A name for people |
+
+Each **mode** entry (`MODES?`):
+
+| Field | Type | Limits | Meaning |
+|---|---|---|---|
+| `n` | integer | 0–254 | Zone index |
+| `m` | integer | 0–254 | Mode index |
+| `label` | text | 1–24 chars, not `,` `;` `=` `@` `*` | Mode name for people |
+
+| Operation | Effect |
+|---|---|
+| `LIST?` | Every light zone, or zone `n` |
+| `MODES?` | Named modes for zone `n` |
+| `POWER` | Set power/blackout (`0` off, `1` on) for zone `n` or `*` |
+| `BRIGHT` | Set brightness (`0–100`) for zone `n` or `*` |
+| `COLOR` | Set RGB color (`RRGGBB`) for zone `n` or `*` |
+| `MODE` | Set active mode `m` (validated `< mode_count`, else `range`) or `R` (random; requires flag `R`, else `unknown`) for zone `n` |
+
+Light controls are live runtime changes and do not bump `config_rev` or set `dirty`.
 
 ## Out of scope for v1
 
