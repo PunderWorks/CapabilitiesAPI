@@ -4,7 +4,8 @@ use crate::checksum::{ChecksumStatus, check_checksum};
 use crate::protocol::{
     ArgType, AxisState, AxisUnit, Capability, ErrorReason, LightState, MAX_ARG_DEFAULT_LENGTH,
     MAX_ARG_DETAIL_LENGTH, MAX_BOARD_TYPE_LENGTH, MAX_COMMAND_LENGTH, MAX_DESCRIPTION_LENGTH,
-    MAX_FIRMWARE_LENGTH, MAX_INDEX, MAX_NAME_LENGTH, MAX_REPLY_LENGTH, ReplyKind, ServoState,
+    MAX_FIRMWARE_LENGTH, MAX_INDEX, MAX_NAME_LENGTH, MAX_PARAM_VALUE_LENGTH, MAX_REPLY_LENGTH,
+    MAX_TELEM_UNIT_LENGTH, MAX_TELEM_VALUE_LENGTH, ParamType, ReplyKind, ServoState, TelemType,
 };
 use crate::text::{
     FieldReader, is_printable, is_valid_board_id, is_valid_capability_name, is_valid_channel, is_valid_date,
@@ -168,6 +169,74 @@ pub struct AxisRecord<'a> {
     pub label: &'a str,
 }
 
+/// One read-only live telemetry channel, from a `TELEM,REC` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TelemRecord<'a> {
+    /// Channel index.
+    pub index: u8,
+    /// Group path, or empty.
+    pub group: &'a str,
+    /// Stable machine key.
+    pub key: &'a str,
+    /// Value type hint.
+    pub telem_type: TelemType,
+    /// Display unit (`0..=8` chars).
+    pub unit: &'a str,
+    /// Flag letters (`F` fault, `W` warning).
+    pub flags: &'a str,
+    /// Current formatted value (`0..=24` chars).
+    pub value: &'a str,
+    /// Channel label.
+    pub label: &'a str,
+}
+
+/// Compact live reading of a telemetry channel, from a `TELEM,VAL` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TelemValRecord<'a> {
+    /// Channel index.
+    pub index: u8,
+    /// Flag letters (`F` fault, `W` warning).
+    pub flags: &'a str,
+    /// Current formatted value (`0..=24` chars).
+    pub value: &'a str,
+}
+
+/// One typed remote configuration parameter, from a `PARAM,REC` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParamRecord<'a> {
+    /// Parameter index.
+    pub index: u8,
+    /// Group path, or empty.
+    pub group: &'a str,
+    /// Stable machine key.
+    pub key: &'a str,
+    /// Parameter type.
+    pub param_type: ParamType,
+    /// Flag letters (`R` readonly, `A` admin/expert, `B` reboot required).
+    pub flags: &'a str,
+    /// Optional minimum value (for `int`).
+    pub min: Option<i32>,
+    /// Optional maximum value (for `int`).
+    pub max: Option<i32>,
+    /// How many allowed values `OPTS?` reports (for `enum`).
+    pub opt_count: u8,
+    /// Current value text (`0..=16` chars).
+    pub value: &'a str,
+    /// Parameter label.
+    pub label: &'a str,
+}
+
+/// One allowed option value for an enum parameter, from a `PARAM,OPT` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParamOptionRecord<'a> {
+    /// Owning parameter index.
+    pub param_index: u8,
+    /// Option index within the parameter.
+    pub option_index: u8,
+    /// Allowed option text (`1..=16` chars).
+    pub value: &'a str,
+}
+
 /// What a reply line says, by kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplyBody<'a> {
@@ -201,6 +270,14 @@ pub enum ReplyBody<'a> {
     LightMode(LightModeRecord<'a>),
     /// `REC` of AXIS.
     Axis(AxisRecord<'a>),
+    /// `REC` of TELEM.
+    Telem(TelemRecord<'a>),
+    /// `VAL` of TELEM.
+    TelemVal(TelemValRecord<'a>),
+    /// `REC` of PARAM.
+    Param(ParamRecord<'a>),
+    /// `OPT` of PARAM.
+    ParamOpt(ParamOptionRecord<'a>),
     /// `OK`: a write was carried out.
     Ok {
         /// The request's verb, as received.
@@ -238,9 +315,14 @@ impl ReplyBody<'_> {
             ReplyBody::Header(_) => ReplyKind::Header,
             ReplyBody::Description { .. } => ReplyKind::Description,
             ReplyBody::Capability(_) => ReplyKind::Capability,
-            ReplyBody::Servo(_) | ReplyBody::Command(_) | ReplyBody::Light(_) | ReplyBody::Axis(_) => {
-                ReplyKind::Record
-            }
+            ReplyBody::Servo(_)
+            | ReplyBody::Command(_)
+            | ReplyBody::Light(_)
+            | ReplyBody::Axis(_)
+            | ReplyBody::Telem(_)
+            | ReplyBody::Param(_) => ReplyKind::Record,
+            ReplyBody::TelemVal(_) => ReplyKind::Val,
+            ReplyBody::ParamOpt(_) => ReplyKind::Opt,
             ReplyBody::CommandArg(_) => ReplyKind::Arg,
             ReplyBody::LightMode(_) => ReplyKind::Mode,
             ReplyBody::Ok { .. } => ReplyKind::Ok,
@@ -540,6 +622,75 @@ fn read_axis<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
     }))
 }
 
+fn read_telem<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
+    let index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let group = fields.next().filter(|group| is_valid_group(group))?;
+    let key = fields.next().filter(|key| is_valid_key(key))?;
+    let telem_type = TelemType::from_name(fields.next().filter(|t| !t.is_empty())?);
+    let unit = text(fields, 0, MAX_TELEM_UNIT_LENGTH)?;
+    let flags = fields.next().filter(|flags| is_valid_flags(flags))?;
+    let value = text(fields, 0, MAX_TELEM_VALUE_LENGTH)?;
+    let label = fields.next().filter(|label| is_valid_label(label))?;
+    Some(ReplyBody::Telem(TelemRecord {
+        index,
+        group,
+        key,
+        telem_type,
+        unit,
+        flags,
+        value,
+        label,
+    }))
+}
+
+fn read_telem_val<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
+    let index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let flags = fields.next().filter(|flags| is_valid_flags(flags))?;
+    let value = text(fields, 0, MAX_TELEM_VALUE_LENGTH)?;
+    Some(ReplyBody::TelemVal(TelemValRecord { index, flags, value }))
+}
+
+fn read_param<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
+    let index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let group = fields.next().filter(|group| is_valid_group(group))?;
+    let key = fields.next().filter(|key| is_valid_key(key))?;
+    let param_type = ParamType::from_name(fields.next().filter(|t| !t.is_empty())?);
+    let flags = fields.next().filter(|flags| is_valid_flags(flags))?;
+    let min = optional_signed(fields).ok()?;
+    let max = optional_signed(fields).ok()?;
+    if let (Some(lo), Some(hi)) = (min, max)
+        && lo > hi
+    {
+        return None;
+    }
+    let opt_count = number(fields, 0, u32::from(MAX_INDEX))?;
+    let value = text(fields, 0, MAX_PARAM_VALUE_LENGTH)?;
+    let label = fields.next().filter(|label| is_valid_label(label))?;
+    Some(ReplyBody::Param(ParamRecord {
+        index,
+        group,
+        key,
+        param_type,
+        flags,
+        min,
+        max,
+        opt_count,
+        value,
+        label,
+    }))
+}
+
+fn read_param_opt<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
+    let param_index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let option_index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let value = text(fields, 1, MAX_PARAM_VALUE_LENGTH)?;
+    Some(ReplyBody::ParamOpt(ParamOptionRecord {
+        param_index,
+        option_index,
+        value,
+    }))
+}
+
 fn read_body<'a>(
     fields: &mut FieldReader<'a>,
     capability: Capability,
@@ -565,16 +716,22 @@ fn read_body<'a>(
             Capability::Cmd => read_command(fields),
             Capability::Light => read_light(fields),
             Capability::Axis => read_axis(fields),
+            Capability::Telem => read_telem(fields),
+            Capability::Param => read_param(fields),
             Capability::Caps | Capability::Sys => None,
         },
         ReplyKind::Arg if capability == Capability::Cmd => read_command_arg(fields),
         ReplyKind::Mode if capability == Capability::Light => read_light_mode(fields),
+        ReplyKind::Val if capability == Capability::Telem => read_telem_val(fields),
+        ReplyKind::Opt if capability == Capability::Param => read_param_opt(fields),
         ReplyKind::Here
         | ReplyKind::Header
         | ReplyKind::Capability
         | ReplyKind::Prefix
         | ReplyKind::Arg
-        | ReplyKind::Mode => None,
+        | ReplyKind::Mode
+        | ReplyKind::Val
+        | ReplyKind::Opt => None,
         ReplyKind::Ok => {
             let verb = fields.next()?;
             let index = echoed_index(fields).ok()?;
@@ -761,6 +918,70 @@ fn write_axis(line: &mut LineWriter, capability: Option<Capability>, axis: &Axis
     line.field(axis.label);
 }
 
+fn write_telem(line: &mut LineWriter, capability: Option<Capability>, telem: &TelemRecord) {
+    if capability != Some(Capability::Telem)
+        || !is_valid_group(telem.group)
+        || !is_valid_key(telem.key)
+        || !is_valid_flags(telem.flags)
+        || !is_valid_label(telem.label)
+    {
+        line.fail();
+    }
+    write_index(line, telem.index);
+    line.field(telem.group);
+    line.field(telem.key);
+    match telem.telem_type.name() {
+        Some(name) => line.field(name),
+        None => line.fail(),
+    }
+    write_text(line, telem.unit, 0, MAX_TELEM_UNIT_LENGTH);
+    line.field(telem.flags);
+    write_text(line, telem.value, 0, MAX_TELEM_VALUE_LENGTH);
+    line.field(telem.label);
+}
+
+fn write_param(line: &mut LineWriter, capability: Option<Capability>, param: &ParamRecord) {
+    if capability != Some(Capability::Param)
+        || !is_valid_group(param.group)
+        || !is_valid_key(param.key)
+        || !is_valid_flags(param.flags)
+        || matches!((param.min, param.max), (Some(lo), Some(hi)) if lo > hi)
+        || param.opt_count > MAX_INDEX
+        || !is_valid_label(param.label)
+    {
+        line.fail();
+    }
+    write_index(line, param.index);
+    line.field(param.group);
+    line.field(param.key);
+    match param.param_type.name() {
+        Some(name) => line.field(name),
+        None => line.fail(),
+    }
+    line.field(param.flags);
+    line.optional_signed_number(param.min);
+    line.optional_signed_number(param.max);
+    line.number(u32::from(param.opt_count));
+    write_text(line, param.value, 0, MAX_PARAM_VALUE_LENGTH);
+    line.field(param.label);
+}
+
+fn write_command(line: &mut LineWriter, capability: Option<Capability>, command: &CommandRecord) {
+    if capability != Some(Capability::Cmd) || !is_valid_group(command.group) || !is_valid_flags(command.flags)
+    {
+        line.fail();
+    }
+    write_index(line, command.index);
+    line.optional_number(command.duration_ms.map(u32::from));
+    write_text(line, command.command, 1, MAX_COMMAND_LENGTH);
+    if !command.flags.is_empty() {
+        line.field(command.group);
+        line.field(command.flags);
+    } else if !command.group.is_empty() {
+        line.field(command.group);
+    }
+}
+
 fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &ReplyBody) {
     let caps = capability == Some(Capability::Caps);
     let needs = |line: &mut LineWriter, ok: bool| {
@@ -805,26 +1026,27 @@ fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &Repl
             needs(line, capability == Some(Capability::Servo));
             write_servo(line, servo);
         }
-        ReplyBody::Command(command) => {
-            needs(
-                line,
-                capability == Some(Capability::Cmd)
-                    && is_valid_group(command.group)
-                    && is_valid_flags(command.flags),
-            );
-            write_index(line, command.index);
-            line.optional_number(command.duration_ms.map(u32::from));
-            write_text(line, command.command, 1, MAX_COMMAND_LENGTH);
-            if !command.flags.is_empty() {
-                line.field(command.group);
-                line.field(command.flags);
-            } else if !command.group.is_empty() {
-                line.field(command.group);
-            }
-        }
+        ReplyBody::Command(command) => write_command(line, capability, command),
         ReplyBody::CommandArg(arg) => write_command_arg(line, capability, arg),
         ReplyBody::Light(light) => write_light(line, capability, light),
         ReplyBody::Axis(axis) => write_axis(line, capability, axis),
+        ReplyBody::Telem(telem) => write_telem(line, capability, telem),
+        ReplyBody::TelemVal(val) => {
+            needs(
+                line,
+                capability == Some(Capability::Telem) && is_valid_flags(val.flags),
+            );
+            write_index(line, val.index);
+            line.field(val.flags);
+            write_text(line, val.value, 0, MAX_TELEM_VALUE_LENGTH);
+        }
+        ReplyBody::Param(param) => write_param(line, capability, param),
+        ReplyBody::ParamOpt(opt) => {
+            needs(line, capability == Some(Capability::Param));
+            write_index(line, opt.param_index);
+            write_index(line, opt.option_index);
+            write_text(line, opt.value, 1, MAX_PARAM_VALUE_LENGTH);
+        }
         ReplyBody::LightMode(mode) => {
             needs(
                 line,

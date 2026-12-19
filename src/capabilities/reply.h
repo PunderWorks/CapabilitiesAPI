@@ -99,6 +99,48 @@ struct AxisRecord {
   Span label;
 };
 
+// One read-only live telemetry channel, from a TELEM,REC line.
+struct TelemRecord {
+  uint8_t index;
+  Span group;
+  Span key;
+  TelemType type;
+  Span unit;
+  Span flags;  // F fault, W warning
+  Span value;
+  Span label;
+};
+
+// Compact live reading of a telemetry channel, from a TELEM,VAL line.
+struct TelemValRecord {
+  uint8_t index;
+  Span flags;
+  Span value;
+};
+
+// One typed remote configuration parameter, from a PARAM,REC line.
+struct ParamRecord {
+  uint8_t index;
+  Span group;
+  Span key;
+  ParamType type;
+  Span flags;  // R readonly, A admin/expert, B reboot required
+  bool hasMin;
+  int32_t min;
+  bool hasMax;
+  int32_t max;
+  uint8_t optCount;
+  Span value;
+  Span label;
+};
+
+// One allowed value for an enum parameter, from a PARAM,OPT line.
+struct ParamOptionRecord {
+  uint8_t paramIndex;
+  uint8_t optionIndex;
+  Span value;
+};
+
 // One capability a board supports, from a CAP line.
 struct CapabilityEntry {
   Span name;
@@ -134,6 +176,10 @@ struct Reply {
   LightRecord light;      // REC of LIGHT
   LightModeRecord lightMode;  // MODE of LIGHT
   AxisRecord axis;        // REC of AXIS
+  TelemRecord telem;      // REC of TELEM
+  TelemValRecord telemVal;  // VAL of TELEM
+  ParamRecord param;      // REC of PARAM
+  ParamOptionRecord paramOpt;  // OPT of PARAM
 
   Span verb;           // OK, ERR: the request's verb, as it was received
   ErrorReason reason;  // ERR

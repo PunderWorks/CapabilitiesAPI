@@ -18,9 +18,9 @@ Span S(const char* text) { return Span::of(text); }
 
 // A run of `count` copies of `c`, valid for the duration of the test.
 Span repeat(char c, uint8_t count) {
-  static char buffers[4][256];
+  static char buffers[8][256];
   static int next = 0;
-  char* buffer = buffers[next++ % 4];
+  char* buffer = buffers[next++ % 8];
   memset(buffer, c, count);
   buffer[count] = '\0';
   return Span::of(buffer, count);
@@ -219,6 +219,53 @@ void test_worst_case_lengths(void) {
   axis.axis.state = AxisState::kSpinning;
   axis.axis.label = repeat('L', kMaxLabelLength);
   TEST_ASSERT_EQUAL(159, formatReply(axis, line, sizeof(line)));
+
+  Reply telem = baseReply(Capability::kTelem, ReplyKind::kRecord);
+  telem.telem.index = 254;
+  telem.telem.group = repeat('G', kMaxGroupLength);
+  telem.telem.key = repeat('K', kMaxKeyLength);
+  telem.telem.type = TelemType::kBool;
+  telem.telem.unit = repeat('U', kMaxTelemUnitLength);
+  telem.telem.flags = S("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  telem.telem.value = repeat('V', kMaxTelemValueLength);
+  telem.telem.label = repeat('L', kMaxLabelLength);
+  TEST_ASSERT_EQUAL(165, formatReply(telem, line, sizeof(line)));
+
+  Reply telemVal = baseReply(Capability::kTelem, ReplyKind::kVal);
+  telemVal.telemVal.index = 254;
+  telemVal.telemVal.flags = S("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  telemVal.telemVal.value = repeat('V', kMaxTelemValueLength);
+  TEST_ASSERT_EQUAL(80, formatReply(telemVal, line, sizeof(line)));
+
+  Request paramSet = Request();
+  paramSet.board = S("BOARDA");
+  paramSet.capability = Capability::kParam;
+  paramSet.verb = Verb::kSet;
+  paramSet.hasIndex = true;
+  paramSet.index = 254;
+  paramSet.text = repeat('V', kMaxParamValueLength);
+  TEST_ASSERT_EQUAL(45, formatRequest(paramSet, line, sizeof(line)));
+
+  Reply param = baseReply(Capability::kParam, ReplyKind::kRecord);
+  param.param.index = 254;
+  param.param.group = repeat('G', kMaxGroupLength);
+  param.param.key = repeat('K', kMaxKeyLength);
+  param.param.type = ParamType::kEnum;
+  param.param.flags = S("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  param.param.hasMin = true;
+  param.param.min = static_cast<int32_t>(-2147483647L - 1L);
+  param.param.hasMax = true;
+  param.param.max = static_cast<int32_t>(-2147483647L);
+  param.param.optCount = 254;
+  param.param.value = repeat('V', kMaxParamValueLength);
+  param.param.label = repeat('L', kMaxLabelLength);
+  TEST_ASSERT_EQUAL(176, formatReply(param, line, sizeof(line)));
+
+  Reply paramOpt = baseReply(Capability::kParam, ReplyKind::kOpt);
+  paramOpt.paramOpt.paramIndex = 254;
+  paramOpt.paramOpt.optionIndex = 254;
+  paramOpt.paramOpt.value = repeat('V', kMaxParamValueLength);
+  TEST_ASSERT_EQUAL(49, formatReply(paramOpt, line, sizeof(line)));
   // Too long, with a space, lowercase flag, or not on CAPS: not written.
   prefix.flags = S("i");
   TEST_ASSERT_EQUAL(0, formatReply(prefix, line, sizeof(line)));
@@ -444,6 +491,27 @@ void test_format_request_refusals(void) {
   TEST_ASSERT_NOT_EQUAL(0, formatRequest(axis, line, sizeof(line)));
   axis.verb = Verb::kStop;
   TEST_ASSERT_NOT_EQUAL(0, formatRequest(axis, line, sizeof(line)));
+
+  Request telem = Request();
+  telem.board = S("BOARDA");
+  telem.capability = Capability::kTelem;
+  telem.verb = Verb::kSet;
+  TEST_ASSERT_EQUAL(0, formatRequest(telem, line, sizeof(line)));
+  telem.verb = Verb::kPoll;
+  TEST_ASSERT_NOT_EQUAL(0, formatRequest(telem, line, sizeof(line)));
+
+  Request param = Request();
+  param.board = S("BOARDA");
+  param.capability = Capability::kParam;
+  param.verb = Verb::kPoll;
+  TEST_ASSERT_EQUAL(0, formatRequest(param, line, sizeof(line)));
+  param.verb = Verb::kSet;
+  param.hasIndex = true;
+  param.index = 0;
+  param.text = S("bad*val");
+  TEST_ASSERT_EQUAL(0, formatRequest(param, line, sizeof(line)));
+  param.text = repeat('V', kMaxParamValueLength + 1);
+  TEST_ASSERT_EQUAL(0, formatRequest(param, line, sizeof(line)));
 }
 
 bool parseLine(const char* body, Reply& reply) {
@@ -573,6 +641,23 @@ void test_format_reply_refusals(void) {
   axis.axis.max = 10;
   axis.axis.state = AxisState::kUnknown;
   TEST_ASSERT_EQUAL(0, formatReply(axis, line, sizeof(line)));
+  Reply telem = baseReply(Capability::kTelem, ReplyKind::kRecord);
+  telem.telem.key = S("k");
+  telem.telem.type = TelemType::kUnknown;
+  TEST_ASSERT_EQUAL(0, formatReply(telem, line, sizeof(line)));
+  Reply param = baseReply(Capability::kParam, ReplyKind::kRecord);
+  param.param.key = S("k");
+  param.param.type = ParamType::kUnknown;
+  TEST_ASSERT_EQUAL(0, formatReply(param, line, sizeof(line)));
+  param.param.type = ParamType::kInt;
+  param.param.hasMin = true;
+  param.param.min = 10;
+  param.param.hasMax = true;
+  param.param.max = 5;
+  TEST_ASSERT_EQUAL(0, formatReply(param, line, sizeof(line)));
+  Reply opt = baseReply(Capability::kParam, ReplyKind::kOpt);
+  opt.paramOpt.value = S("");
+  TEST_ASSERT_EQUAL(0, formatReply(opt, line, sizeof(line)));
 
   Reply err = baseReply(Capability::kServo, ReplyKind::kError);
   err.verb = S("MOVE");

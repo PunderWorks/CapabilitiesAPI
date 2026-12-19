@@ -182,6 +182,46 @@ class AxisHandler {
   ~AxisHandler() {}
 };
 
+// Read-only live telemetry channels (TELEM v1).
+class TelemHandler {
+ public:
+  virtual uint8_t telemCount() = 0;
+  // Fills in channel `index` (always below telemCount()). The board fills in
+  // record.index itself.
+  virtual void telemRecord(uint8_t index, TelemRecord& record) = 0;
+
+ protected:
+  ~TelemHandler() {}
+};
+
+// Generic typed remote configuration parameters (PARAM v1).
+class ParamHandler {
+ public:
+  virtual uint8_t paramCount() = 0;
+  // Fills in parameter `index` (always below paramCount()). The board fills in
+  // record.index itself.
+  virtual void paramRecord(uint8_t index, ParamRecord& record) = 0;
+  virtual Span paramOption(uint8_t index, uint8_t optIndex) {
+    (void)index;
+    (void)optIndex;
+    return Span();
+  }
+  virtual Result setParam(uint8_t index, Span value) {
+    (void)index;
+    (void)value;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+  virtual Result saveParams() { return Result::failure(ErrorReason::kUnknown); }
+  // RESET takes an index, or kAllItems for every parameter.
+  virtual Result resetParams(uint8_t index) {
+    (void)index;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+
+ protected:
+  ~ParamHandler() {}
+};
+
 // Capabilities that are only flags (docs/model.md#capabilities).
 constexpr uint8_t kOtaFlag = 1 << 0;
 constexpr uint8_t kCanFirmwareFlag = 1 << 1;
@@ -244,6 +284,10 @@ class Board {
   void setLightHandler(LightHandler* lights) { lights_ = lights; }
   // Attaches an optional AXIS v1 handler.
   void setAxisHandler(AxisHandler* axes) { axes_ = axes; }
+  // Attaches an optional TELEM v1 handler.
+  void setTelemHandler(TelemHandler* telem) { telem_ = telem; }
+  // Attaches an optional PARAM v1 handler.
+  void setParamHandler(ParamHandler* params) { params_ = params; }
   // Space-separated flags aligned with commandPrefixes ("-" means empty flags
   // for that prefix index).
   void setCommandPrefixFlags(const char* flags) { commandPrefixFlags_ = flags; }
@@ -267,10 +311,15 @@ class Board {
   Answer listLights(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer listLightModes(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer listAxes(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
+  Answer listTelem(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
+  Answer pollTelem(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
+  Answer listParams(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
+  Answer listParamOpts(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer servoWrite(const Request& request, char* out, size_t outSize);
   Answer systemWrite(const Request& request, char* out, size_t outSize);
   Answer lightWrite(const Request& request, char* out, size_t outSize);
   Answer axisWrite(const Request& request, char* out, size_t outSize);
+  Answer paramWrite(const Request& request, char* out, size_t outSize);
   Result moveServo(const Request& request);
   Result moveServos(const Request& request);
   uint8_t capabilityMask() const;
@@ -281,6 +330,8 @@ class Board {
   SystemHandler* system_;
   LightHandler* lights_;
   AxisHandler* axes_;
+  TelemHandler* telem_;
+  ParamHandler* params_;
   const char* commandPrefixFlags_;
   uint16_t configRev_;
   bool dirty_;

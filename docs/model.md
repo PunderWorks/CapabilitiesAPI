@@ -111,6 +111,8 @@ Each **capability** entry:
 | `SYS` | 1 | none | Board-level control: emergency stop (`STOP`), `SAVE`, `RESET`, `REBOOT`. [Below](#sys). |
 | `LIGHT` | 1 | light zones | Lists lighting zones and controls power/blackout, brightness, RGB color, and modes. [Below](#light). |
 | `AXIS` | 1 | axes | Lists motor/lifter/rotary axes with position, limits, velocity, homing, and stop controls. [Below](#axis). |
+| `TELEM` | 1 | channels | Read-only live status, inputs, sensors, and fault indicators. [Below](#telem). |
+| `PARAM` | 1 | parameters | Generic typed remote configuration and calibration parameters. [Below](#param). |
 | `OTA` | 1 | none | Flag: the board can be updated over Wi-Fi, in its own way. How is not specified |
 | `CANFW` | 1 | none | Flag: the board takes firmware over CAN, so a client can flash it over the bus |
 | `WIFIAP` | 1 | none | Flag: the board can run a Wi-Fi access point |
@@ -326,6 +328,61 @@ Encoder-tracked motors, lifters, rotary turrets, and other non-RC-pulse actuator
 | `STOP` | Stop axis `n` or `*` (always allowed, even on managed axes) |
 
 Axis controls are live runtime changes and do not bump `config_rev` or set `dirty`. Boards may refuse unsafe moves with `interlock` (for example lowering while a rotary axis is not homed) or `stopped` while an emergency stop is active.
+
+## TELEM
+
+Read-only live telemetry channels, sensor readings, switch inputs, and fault/warning flags.
+
+| Field | Type | Limits | Meaning |
+|---|---|---|---|
+| `n` | integer | 0–254 | Channel index, stable |
+| `group` | path | 0–28 chars, `A-Za-z0-9 _-` and `/` between parts | Category, e.g. `Power`, `Head/Switches` |
+| `key` | key | 1–16 chars, `A-Za-z0-9_-` | Stable machine key, e.g. `batt_v`, `limit_top` |
+| `type` | enum | `int`, `dec`, `bool`, `str` | Value type hint. Unknown type reads as `unknown` |
+| `unit` | text | 0–8 printable chars, not `,` | Display unit, e.g. `V`, `%`, `deg`, `C` |
+| `flags` | set of letters | `A-Z`, each at most once | `F` fault active, `W` warning active. Unknown flags ignored |
+| `value` | text | 0–24 printable chars, not `,` | Current formatted value |
+| `label` | text | 0–24 chars, not `,` `;` `=` `@` `*` | A name for people |
+
+| Operation | Effect |
+|---|---|
+| `LIST?` | Every channel with full metadata and current value, or channel `n` |
+| `POLL?` | Compact `VAL` line (`n`, `flags`, `value`) for every channel, or channel `n` |
+
+Telemetry is read-only and never changes `config_rev` or `dirty`.
+
+## PARAM
+
+Generic typed remote configuration and calibration parameters.
+
+| Field | Type | Limits | Meaning |
+|---|---|---|---|
+| `n` | integer | 0–254 | Parameter index, stable |
+| `group` | path | 0–28 chars, `A-Za-z0-9 _-` and `/` between parts | Category, e.g. `Motor`, `Safety` |
+| `key` | key | 1–16 chars, `A-Za-z0-9_-` | Stable machine key, e.g. `gear_ratio`, `expert` |
+| `type` | enum | `int`, `bool`, `enum`, `str` | Parameter type. Unknown type reads as `unknown` |
+| `flags` | set of letters | `A-Z`, each at most once | `R` read-only, `A` admin/expert, `B` reboot required. Unknown flags ignored |
+| `min` | signed int32, optional | −2147483648..2147483647 | Minimum value (for `int`, `min <= max` when both set) |
+| `max` | signed int32, optional | −2147483648..2147483647 | Maximum value (for `int`) |
+| `opt_count` | integer | 0–254 | How many allowed values `OPTS?` reports (for `enum`) |
+| `value` | text | 0–16 printable chars, not `,` | Current value text |
+| `label` | text | 0–24 chars, not `,` `;` `=` `@` `*` | A name for people |
+
+Each **option** entry (`OPTS?`):
+
+| Field | Type | Limits | Meaning |
+|---|---|---|---|
+| `n` | integer | 0–254 | Parameter index |
+| `o` | integer | 0–254 | Option index |
+| `value` | text | 1–16 printable chars, not `,` | Allowed option text |
+
+| Operation | Effect |
+|---|---|
+| `LIST?` | Every parameter, or parameter `n` |
+| `OPTS?` | Allowed `enum` option values for parameter `n` |
+| `SET` | Changes live value of parameter `n` (validated against `R` flag, type, `int` bounds, `bool` `0`/`1`, and `enum` options). Bumps `config_rev` and sets `dirty` |
+| `SAVE` | Saves live parameters to persistent storage and clears `dirty` |
+| `RESET` | Restores firmware defaults for parameter `n` or `*`. Bumps `config_rev` and sets `dirty` |
 
 ## Out of scope for v1
 

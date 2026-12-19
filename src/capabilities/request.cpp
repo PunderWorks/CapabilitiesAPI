@@ -188,8 +188,43 @@ bool supports(Capability capability, uint8_t capabilities) {
       return (capabilities & kLightCapability) != 0;
     case Capability::kAxis:
       return (capabilities & kAxisCapability) != 0;
+    case Capability::kTelem:
+      return (capabilities & kTelemCapability) != 0;
+    case Capability::kParam:
+      return (capabilities & kParamCapability) != 0;
     default:
       return false;
+  }
+}
+
+RequestStatus readTelem(FieldReader& fields, Request& request) {
+  if (request.verb == Verb::kList || request.verb == Verb::kPoll) return readList(fields, request);
+  return fail(request, ErrorReason::kUnknown);
+}
+
+RequestStatus readParam(FieldReader& fields, Request& request) {
+  switch (request.verb) {
+    case Verb::kList:
+      return readList(fields, request);
+    case Verb::kOpts:
+      return readIndex(fields, false, request);
+    case Verb::kSet: {
+      RequestStatus status = readIndex(fields, false, request);
+      if (status != RequestStatus::kOk) return status;
+      Span text;
+      if (!fields.next(text)) return fail(request, ErrorReason::kSyntax);
+      if (!isValidText(text, 0, kMaxParamValueLength) || text.contains('*')) {
+        return fail(request, ErrorReason::kRange);
+      }
+      request.text = text;
+      return RequestStatus::kOk;
+    }
+    case Verb::kSave:
+      return RequestStatus::kOk;
+    case Verb::kReset:
+      return readIndex(fields, true, request);
+    default:
+      return fail(request, ErrorReason::kUnknown);
   }
 }
 
@@ -352,6 +387,8 @@ RequestStatus parseRequest(const char* line, size_t size, const char* boardId,
   if (request.capability == Capability::kServo) return readServo(fields, request);
   if (request.capability == Capability::kLight) return readLight(fields, request);
   if (request.capability == Capability::kAxis) return readAxis(fields, request);
+  if (request.capability == Capability::kTelem) return readTelem(fields, request);
+  if (request.capability == Capability::kParam) return readParam(fields, request);
   if (request.capability == Capability::kSys) {
     return isSysVerb(request.verb) ? RequestStatus::kOk : fail(request, ErrorReason::kUnknown);
   }
@@ -386,7 +423,8 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
   }
 
   if (request.capability != Capability::kServo && request.capability != Capability::kCmd &&
-      request.capability != Capability::kLight && request.capability != Capability::kAxis) {
+      request.capability != Capability::kLight && request.capability != Capability::kAxis &&
+      request.capability != Capability::kTelem && request.capability != Capability::kParam) {
     return 0;
   }
   if (request.capability == Capability::kLight && request.verb != Verb::kList &&
@@ -400,9 +438,19 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
       request.verb != Verb::kHome && request.verb != Verb::kStop) {
     return 0;
   }
+  if (request.capability == Capability::kTelem && request.verb != Verb::kList &&
+      request.verb != Verb::kPoll) {
+    return 0;
+  }
+  if (request.capability == Capability::kParam && request.verb != Verb::kList &&
+      request.verb != Verb::kOpts && request.verb != Verb::kSet &&
+      request.verb != Verb::kSave && request.verb != Verb::kReset) {
+    return 0;
+  }
   line.field(capabilityName(request.capability));
   line.field(verbName(request.verb));
-  bool needsIndex = request.verb != Verb::kList && request.verb != Verb::kSave &&
+  bool needsIndex = request.verb != Verb::kList && request.verb != Verb::kPoll &&
+                    request.verb != Verb::kSave &&
                     !(request.capability == Capability::kServo && request.verb == Verb::kHome) &&
                     request.verb != Verb::kMoves;
   if (needsIndex && !request.hasIndex) return 0;
@@ -426,6 +474,13 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
 
   switch (request.verb) {
     case Verb::kSet:
+      if (request.capability == Capability::kParam) {
+        if (!isValidText(request.text, 0, kMaxParamValueLength) || request.text.contains('*')) {
+          return 0;
+        }
+        line.field(request.text);
+        break;
+      }
       line.field(servoFieldName(request.field));
       switch (request.field) {
         case ServoField::kLabel:

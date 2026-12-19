@@ -415,6 +415,36 @@ CAPI,<b>,AXIS,REC,<n>,<group>,<flags>,<unit>,<min>,<max>,<pos>,<state>,<label>
 
 `min`, `max`, and optional `pos` are signed 32-bit decimal integers with `min <= max`.
 
+## TELEM (version 1)
+
+| Request | Reply |
+|---|---|
+| `CAPI,<b>,TELEM,LIST?` | A `REC` line per channel, then `END` |
+| `CAPI,<b>,TELEM,LIST?,<n>` | Channel `n`'s `REC` line, then `END` |
+| `CAPI,<b>,TELEM,POLL?` | A compact `VAL` line per channel, then `END` |
+| `CAPI,<b>,TELEM,POLL?,<n>` | Channel `n`'s `VAL` line, then `END` |
+
+```
+CAPI,<b>,TELEM,REC,<n>,<group>,<key>,<type>,<unit>,<flags>,<value>,<label>
+CAPI,<b>,TELEM,VAL,<n>,<flags>,<value>
+```
+
+## PARAM (version 1)
+
+| Request | Reply |
+|---|---|
+| `CAPI,<b>,PARAM,LIST?` | A `REC` line per parameter, then `END` |
+| `CAPI,<b>,PARAM,LIST?,<n>` | Parameter `n`'s `REC` line, then `END` |
+| `CAPI,<b>,PARAM,OPTS?,<n>` | `OPT` lines for parameter `n`, then `END` |
+| `CAPI,<b>,PARAM,SET,<n>,<value>` | `OK` or `ERR` |
+| `CAPI,<b>,PARAM,SAVE` | `OK,SAVE,-` or `ERR,SAVE,-,<reason>` |
+| `CAPI,<b>,PARAM,RESET,<n or *>` | `OK` or `ERR` |
+
+```
+CAPI,<b>,PARAM,REC,<n>,<group>,<key>,<type>,<flags>,<min>,<max>,<opt_count>,<value>,<label>
+CAPI,<b>,PARAM,OPT,<n>,<o>,<value>
+```
+
 ## Worst-case lengths
 
 With every field at its limit, the longest board id (6 characters) and the checksum:
@@ -435,6 +465,11 @@ With every field at its limit, the longest board id (6 characters) and the check
 | `LIGHT,MODE` reply | 58 | 179 |
 | `AXIS,MOVE` request, with signed target and `speed` | 44 | 63 |
 | `AXIS,REC` reply, with 26 flag letters and signed bounds/pos | 159 | 179 |
+| `TELEM,REC` reply, with 26 flag letters | 165 | 179 |
+| `TELEM,VAL` reply, with 26 flag letters | 80 | 179 |
+| `PARAM,SET` request, 16-char value | 45 | 63 |
+| `PARAM,REC` reply, with 26 flag letters and signed bounds | 176 | 179 |
+| `PARAM,OPT` reply, 16-char value | 49 | 179 |
 | `DESC` reply with `n` | 156 | 179 |
 | `CAPS,PREFIX` reply, 16-char prefix and 26 flag letters | 70 | 179 |
 
