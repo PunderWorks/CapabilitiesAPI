@@ -7,15 +7,16 @@
 
 use crate::protocol::{
     Capability, CapabilitySet, ErrorReason, MAX_INDEX, MAX_NONCE_LENGTH, MAX_PREFIXES, MoveEasing,
-    PROTOCOL_VERSION,
+    PROTOCOL_VERSION, ParamType,
 };
 use crate::reply::{
     AxisRecord, BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, LightModeRecord, LightRecord,
-    Reply, ReplyBody, ServoRecord, format_reply,
+    ParamOptionRecord, ParamRecord, Reply, ReplyBody, ServoRecord, TelemRecord, TelemValRecord, format_reply,
 };
 use crate::request::{
     Index, LightModeTarget, MoveTarget, ParsedRequest, Request, RequestBody, ServoSetting, parse_request,
 };
+use crate::text::parse_signed_decimal;
 
 const CAPABILITY_VERSION: u8 = 1;
 
@@ -459,6 +460,109 @@ impl<T: AxisHandler + ?Sized> AxisHandler for &mut T {
     }
 }
 
+/// Read-only live telemetry channels (`TELEM` v1).
+pub trait TelemHandler {
+    /// How many telemetry channels there are.
+    fn telem_count(&self) -> u8;
+    /// Channel `index` (always below [`telem_count`](Self::telem_count)). The
+    /// board fills in the record's `index` itself.
+    fn telem_record(&self, index: u8) -> TelemRecord<'_>;
+}
+
+/// A board with no `TELEM` handler. It can't be built.
+#[derive(Debug)]
+pub enum NoTelem {}
+
+impl TelemHandler for NoTelem {
+    fn telem_count(&self) -> u8 {
+        match *self {}
+    }
+    fn telem_record(&self, _: u8) -> TelemRecord<'_> {
+        match *self {}
+    }
+}
+
+impl<T: TelemHandler + ?Sized> TelemHandler for &T {
+    fn telem_count(&self) -> u8 {
+        (**self).telem_count()
+    }
+    fn telem_record(&self, index: u8) -> TelemRecord<'_> {
+        (**self).telem_record(index)
+    }
+}
+
+/// Generic typed remote configuration parameters (`PARAM` v1).
+pub trait ParamHandler {
+    /// How many parameters there are.
+    fn param_count(&self) -> u8;
+    /// Parameter `index` (always below [`param_count`](Self::param_count)).
+    /// The board fills in the record's `index` itself.
+    fn param_record(&self, index: u8) -> ParamRecord<'_>;
+    /// Allowed option `opt_index` for enum parameter `index`.
+    #[allow(clippy::unnecessary_literal_bound)]
+    fn param_option(&self, _index: u8, _opt_index: u8) -> &str {
+        ""
+    }
+    /// `PARAM,SET`: changes live value of parameter `index`.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn set_param(&mut self, _index: u8, _value: &str) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `PARAM,SAVE`: saves live parameters to persistent storage.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn save_params(&mut self) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `PARAM,RESET`: restores defaults for parameter `index` or all.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn reset_params(&mut self, _index: Index) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+}
+
+/// A board with no `PARAM` handler. It can't be built.
+#[derive(Debug)]
+pub enum NoParams {}
+
+impl ParamHandler for NoParams {
+    fn param_count(&self) -> u8 {
+        match *self {}
+    }
+    fn param_record(&self, _: u8) -> ParamRecord<'_> {
+        match *self {}
+    }
+}
+
+impl<T: ParamHandler + ?Sized> ParamHandler for &mut T {
+    fn param_count(&self) -> u8 {
+        (**self).param_count()
+    }
+    fn param_record(&self, index: u8) -> ParamRecord<'_> {
+        (**self).param_record(index)
+    }
+    fn param_option(&self, index: u8, opt_index: u8) -> &str {
+        (**self).param_option(index, opt_index)
+    }
+    fn set_param(&mut self, index: u8, value: &str) -> Result<(), ErrorReason> {
+        (**self).set_param(index, value)
+    }
+    fn save_params(&mut self) -> Result<(), ErrorReason> {
+        (**self).save_params()
+    }
+    fn reset_params(&mut self, index: Index) -> Result<(), ErrorReason> {
+        (**self).reset_params(index)
+    }
+}
+
 /// Capabilities that are only flags (`docs/model.md`, "Capabilities").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlagCapabilities {
@@ -506,13 +610,24 @@ pub struct Answer {
 
 /// Answers CAPI requests for one board.
 #[derive(Debug)]
-pub struct Board<'d, S = NoServos, C = NoCommands, Y = NoSystem, L = NoLights, A = NoAxes> {
+pub struct Board<
+    'd,
+    S = NoServos,
+    C = NoCommands,
+    Y = NoSystem,
+    L = NoLights,
+    A = NoAxes,
+    T = NoTelem,
+    P = NoParams,
+> {
     description: BoardDescription<'d>,
     servos: Option<S>,
     commands: Option<C>,
     system: Option<Y>,
     lights: Option<L>,
     axes: Option<A>,
+    telem: Option<T>,
+    params: Option<P>,
     prefix_flags: &'d [&'d str],
     config_rev: u16,
     dirty: bool,
@@ -521,7 +636,7 @@ pub struct Board<'d, S = NoServos, C = NoCommands, Y = NoSystem, L = NoLights, A
 }
 
 impl<'d> Board<'d> {
-    /// A board with no servos, commands, system, light, or axis handler.
+    /// A board with no handlers.
     /// `config_rev` is where `config_rev` starts: the value kept in storage,
     /// or a random one when the board can't keep it (`docs/model.md`).
     #[must_use]
@@ -533,6 +648,8 @@ impl<'d> Board<'d> {
             system: None,
             lights: None,
             axes: None,
+            telem: None,
+            params: None,
             prefix_flags: &[],
             config_rev,
             dirty: false,
@@ -542,11 +659,19 @@ impl<'d> Board<'d> {
     }
 }
 
-impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, A: AxisHandler>
-    Board<'d, S, C, Y, L, A>
+impl<
+    'd,
+    S: ServoHandler,
+    C: CommandHandler,
+    Y: SystemHandler,
+    L: LightHandler,
+    A: AxisHandler,
+    T: TelemHandler,
+    P: ParamHandler,
+> Board<'d, S, C, Y, L, A, T, P>
 {
     /// The same board, with servos: SERVO is reported and answered.
-    pub fn with_servos<T: ServoHandler>(self, servos: T) -> Board<'d, T, C, Y, L, A> {
+    pub fn with_servos<N: ServoHandler>(self, servos: N) -> Board<'d, N, C, Y, L, A, T, P> {
         Board {
             description: self.description,
             servos: Some(servos),
@@ -554,6 +679,8 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
             system: self.system,
             lights: self.lights,
             axes: self.axes,
+            telem: self.telem,
+            params: self.params,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -563,7 +690,7 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
     }
 
     /// The same board, with commands: CMD is reported and answered.
-    pub fn with_commands<T: CommandHandler>(self, commands: T) -> Board<'d, S, T, Y, L, A> {
+    pub fn with_commands<N: CommandHandler>(self, commands: N) -> Board<'d, S, N, Y, L, A, T, P> {
         Board {
             description: self.description,
             servos: self.servos,
@@ -571,6 +698,8 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
             system: self.system,
             lights: self.lights,
             axes: self.axes,
+            telem: self.telem,
+            params: self.params,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -580,7 +709,7 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
     }
 
     /// The same board, with a `SYS` v1 handler.
-    pub fn with_system<T: SystemHandler>(self, system: T) -> Board<'d, S, C, T, L, A> {
+    pub fn with_system<N: SystemHandler>(self, system: N) -> Board<'d, S, C, N, L, A, T, P> {
         Board {
             description: self.description,
             servos: self.servos,
@@ -588,6 +717,8 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
             system: Some(system),
             lights: self.lights,
             axes: self.axes,
+            telem: self.telem,
+            params: self.params,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -597,7 +728,7 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
     }
 
     /// The same board, with a `LIGHT` v1 handler.
-    pub fn with_lights<T: LightHandler>(self, lights: T) -> Board<'d, S, C, Y, T, A> {
+    pub fn with_lights<N: LightHandler>(self, lights: N) -> Board<'d, S, C, Y, N, A, T, P> {
         Board {
             description: self.description,
             servos: self.servos,
@@ -605,6 +736,8 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
             system: self.system,
             lights: Some(lights),
             axes: self.axes,
+            telem: self.telem,
+            params: self.params,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -614,7 +747,7 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
     }
 
     /// The same board, with an `AXIS` v1 handler.
-    pub fn with_axes<T: AxisHandler>(self, axes: T) -> Board<'d, S, C, Y, L, T> {
+    pub fn with_axes<N: AxisHandler>(self, axes: N) -> Board<'d, S, C, Y, L, N, T, P> {
         Board {
             description: self.description,
             servos: self.servos,
@@ -622,12 +755,72 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
             system: self.system,
             lights: self.lights,
             axes: Some(axes),
+            telem: self.telem,
+            params: self.params,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
             last_nonce: self.last_nonce,
             last_nonce_length: self.last_nonce_length,
         }
+    }
+
+    /// The same board, with a `TELEM` v1 handler.
+    pub fn with_telem<N: TelemHandler>(self, telem: N) -> Board<'d, S, C, Y, L, A, N, P> {
+        Board {
+            description: self.description,
+            servos: self.servos,
+            commands: self.commands,
+            system: self.system,
+            lights: self.lights,
+            axes: self.axes,
+            telem: Some(telem),
+            params: self.params,
+            prefix_flags: self.prefix_flags,
+            config_rev: self.config_rev,
+            dirty: self.dirty,
+            last_nonce: self.last_nonce,
+            last_nonce_length: self.last_nonce_length,
+        }
+    }
+
+    /// The telemetry handler, if the board has one.
+    pub fn telem(&self) -> Option<&T> {
+        self.telem.as_ref()
+    }
+
+    /// The telemetry handler, if the board has one, to inspect or update.
+    pub fn telem_mut(&mut self) -> Option<&mut T> {
+        self.telem.as_mut()
+    }
+
+    /// The same board, with a `PARAM` v1 handler.
+    pub fn with_params<N: ParamHandler>(self, params: N) -> Board<'d, S, C, Y, L, A, T, N> {
+        Board {
+            description: self.description,
+            servos: self.servos,
+            commands: self.commands,
+            system: self.system,
+            lights: self.lights,
+            axes: self.axes,
+            telem: self.telem,
+            params: Some(params),
+            prefix_flags: self.prefix_flags,
+            config_rev: self.config_rev,
+            dirty: self.dirty,
+            last_nonce: self.last_nonce,
+            last_nonce_length: self.last_nonce_length,
+        }
+    }
+
+    /// The parameter handler, if the board has one.
+    pub fn params(&self) -> Option<&P> {
+        self.params.as_ref()
+    }
+
+    /// The parameter handler, if the board has one, to inspect or update.
+    pub fn params_mut(&mut self) -> Option<&mut P> {
+        self.params.as_mut()
     }
 
     /// The axis handler, if the board has one.
@@ -721,6 +914,8 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
             sys: self.system.is_some(),
             light: self.lights.is_some(),
             axis: self.axes.is_some(),
+            telem: self.telem.is_some(),
+            param: self.params.is_some(),
         }
     }
 
@@ -759,14 +954,23 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
             RequestBody::List { index } if request.capability == Capability::Axis => {
                 self.list_axes(&request, index, line_index, out)
             }
+            RequestBody::List { index } if request.capability == Capability::Telem => {
+                self.list_telem(&request, index, line_index, out)
+            }
+            RequestBody::List { index } if request.capability == Capability::Param => {
+                self.list_params(&request, index, line_index, out)
+            }
             RequestBody::List { index } => self.list_commands(&request, index, line_index, out),
             RequestBody::Modes { index } => self.list_light_modes(&request, index, line_index, out),
+            RequestBody::Poll { index } => self.poll_telem(&request, index, line_index, out),
+            RequestBody::Opts { index } => self.list_param_opts(&request, index, line_index, out),
             // A write has a one-line reply, and is carried out only at line
             // 0, so a later page never runs it again.
             _ if line_index != 0 => Answer::default(),
             _ if request.capability == Capability::Sys => self.system_write(&request, out),
             _ if request.capability == Capability::Light => self.light_write(&request, out),
             _ if request.capability == Capability::Axis => self.axis_write(&request, out),
+            _ if request.capability == Capability::Param => self.param_write(&request, out),
             _ => self.servo_write(&request, out),
         }
     }
@@ -877,6 +1081,16 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
                 self.axes
                     .as_ref()
                     .map(|axes| entry(Capability::Axis.name(), Some(axes.axis_count()))),
+            )
+            .chain(
+                self.telem
+                    .as_ref()
+                    .map(|telem| entry(Capability::Telem.name(), Some(telem.telem_count()))),
+            )
+            .chain(
+                self.params
+                    .as_ref()
+                    .map(|params| entry(Capability::Param.name(), Some(params.param_count()))),
             )
             .chain(flags.ota.then(|| entry("OTA", None)))
             .chain(flags.can_firmware.then(|| entry("CANFW", None)))
@@ -1219,6 +1433,163 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
         }
     }
 
+    fn list_telem(&self, request: &Request, index: Option<u8>, line_index: u8, out: &mut [u8]) -> Answer {
+        let Some(telem) = self.telem.as_ref() else {
+            return Answer::default();
+        };
+        let (first, records) = match index {
+            Some(index) if index >= telem.telem_count() => {
+                return if line_index == 0 {
+                    self.error(request, ErrorReason::Index, out)
+                } else {
+                    Answer::default()
+                };
+            }
+            Some(index) => (index, 1),
+            None => (0, telem.telem_count()),
+        };
+        let capability = request.capability.name();
+        if line_index < records {
+            let idx = first + line_index;
+            let record = TelemRecord {
+                index: idx,
+                ..telem.telem_record(idx)
+            };
+            return self.write(capability, ReplyBody::Telem(record), true, out);
+        }
+        if line_index == records {
+            return self.write(capability, ReplyBody::End, false, out);
+        }
+        Answer::default()
+    }
+
+    fn poll_telem(&self, request: &Request, index: Option<u8>, line_index: u8, out: &mut [u8]) -> Answer {
+        let Some(telem) = self.telem.as_ref() else {
+            return Answer::default();
+        };
+        let (first, records) = match index {
+            Some(index) if index >= telem.telem_count() => {
+                return if line_index == 0 {
+                    self.error(request, ErrorReason::Index, out)
+                } else {
+                    Answer::default()
+                };
+            }
+            Some(index) => (index, 1),
+            None => (0, telem.telem_count()),
+        };
+        let capability = request.capability.name();
+        if line_index < records {
+            let idx = first + line_index;
+            let rec = telem.telem_record(idx);
+            let val = TelemValRecord {
+                index: idx,
+                flags: rec.flags,
+                value: rec.value,
+            };
+            return self.write(capability, ReplyBody::TelemVal(val), true, out);
+        }
+        if line_index == records {
+            return self.write(capability, ReplyBody::End, false, out);
+        }
+        Answer::default()
+    }
+
+    fn list_params(&self, request: &Request, index: Option<u8>, line_index: u8, out: &mut [u8]) -> Answer {
+        let Some(params) = self.params.as_ref() else {
+            return Answer::default();
+        };
+        let (first, records) = match index {
+            Some(index) if index >= params.param_count() => {
+                return if line_index == 0 {
+                    self.error(request, ErrorReason::Index, out)
+                } else {
+                    Answer::default()
+                };
+            }
+            Some(index) => (index, 1),
+            None => (0, params.param_count()),
+        };
+        let capability = request.capability.name();
+        if line_index < records {
+            let idx = first + line_index;
+            let record = ParamRecord {
+                index: idx,
+                ..params.param_record(idx)
+            };
+            return self.write(capability, ReplyBody::Param(record), true, out);
+        }
+        if line_index == records {
+            return self.write(capability, ReplyBody::End, false, out);
+        }
+        Answer::default()
+    }
+
+    fn list_param_opts(&self, request: &Request, index: u8, line_index: u8, out: &mut [u8]) -> Answer {
+        let Some(params) = self.params.as_ref() else {
+            return Answer::default();
+        };
+        if index >= params.param_count() {
+            return if line_index == 0 {
+                self.error(request, ErrorReason::Index, out)
+            } else {
+                Answer::default()
+            };
+        }
+        let rec = params.param_record(index);
+        let capability = request.capability.name();
+        if line_index < rec.opt_count {
+            let opt = ParamOptionRecord {
+                param_index: index,
+                option_index: line_index,
+                value: params.param_option(index, line_index),
+            };
+            return self.write(capability, ReplyBody::ParamOpt(opt), true, out);
+        }
+        if line_index == rec.opt_count {
+            return self.write(capability, ReplyBody::End, false, out);
+        }
+        Answer::default()
+    }
+
+    fn param_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
+        let Some(params) = self.params.as_mut() else {
+            return Answer::default();
+        };
+        if let Some(Index::Item(index)) = request.body.index()
+            && index >= params.param_count()
+        {
+            return self.error(request, ErrorReason::Index, out);
+        }
+        let result = match request.body {
+            RequestBody::ParamSet { index, value } => {
+                let rec = params.param_record(index);
+                validate_param_value(params, index, &rec, value)
+                    .and_then(|()| params.set_param(index, value))
+                    .map(|()| true)
+            }
+            RequestBody::Save => params.save_params().map(|()| {
+                self.settings_saved();
+                false
+            }),
+            RequestBody::ParamReset { index } => params.reset_params(index).map(|()| true),
+            _ => Err(ErrorReason::Unknown),
+        };
+        match result {
+            Err(reason) => self.error(request, reason, out),
+            Ok(changed) => {
+                if changed {
+                    self.settings_changed();
+                }
+                let body = ReplyBody::Ok {
+                    verb: request.body.verb().name(),
+                    index: echoed(request.body.index()),
+                };
+                self.write(request.capability.name(), body, false, out)
+            }
+        }
+    }
+
     fn servo_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
         let Some(servos) = self.servos.as_mut() else {
             return Answer::default();
@@ -1296,7 +1667,11 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
             | RequestBody::AxisRel { .. }
             | RequestBody::AxisVel { .. }
             | RequestBody::AxisHome { .. }
-            | RequestBody::AxisStop { .. } => {
+            | RequestBody::AxisStop { .. }
+            | RequestBody::Poll { .. }
+            | RequestBody::Opts { .. }
+            | RequestBody::ParamSet { .. }
+            | RequestBody::ParamReset { .. } => {
                 unreachable!("answered before writes")
             }
         };
@@ -1313,6 +1688,44 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, 
                 self.write(request.capability.name(), body, false, out)
             }
         }
+    }
+}
+
+fn validate_param_value<P: ParamHandler>(
+    params: &P,
+    index: u8,
+    rec: &ParamRecord<'_>,
+    value: &str,
+) -> Result<(), ErrorReason> {
+    if rec.flags.contains('R') {
+        return Err(ErrorReason::Readonly);
+    }
+    match rec.param_type {
+        ParamType::Int => {
+            let min = rec.min.unwrap_or(i32::MIN);
+            let max = rec.max.unwrap_or(i32::MAX);
+            parse_signed_decimal(value, min, max).map_err(|e| match e {
+                crate::text::NumberError::Syntax => ErrorReason::Syntax,
+                crate::text::NumberError::Range => ErrorReason::Range,
+            })?;
+            Ok(())
+        }
+        ParamType::Bool => {
+            if value == "0" || value == "1" {
+                Ok(())
+            } else {
+                Err(ErrorReason::Range)
+            }
+        }
+        ParamType::Enum => {
+            if rec.opt_count == 0 || (0..rec.opt_count).any(|o| params.param_option(index, o) == value) {
+                Ok(())
+            } else {
+                Err(ErrorReason::Range)
+            }
+        }
+        ParamType::Str => Ok(()),
+        ParamType::Unknown => Err(ErrorReason::Unknown),
     }
 }
 

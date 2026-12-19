@@ -210,6 +210,47 @@ bool readAxis(FieldReader& fields, AxisRecord& axis) {
   return true;
 }
 
+bool readTelem(FieldReader& fields, TelemRecord& telem) {
+  Span type;
+  if (!(readNumber(fields, 0, kMaxIndex, telem.index) && fields.next(telem.group) &&
+        isValidGroup(telem.group) && fields.next(telem.key) && isValidKey(telem.key) &&
+        fields.next(type) && !type.empty() && readText(fields, 0, kMaxTelemUnitLength, telem.unit) &&
+        fields.next(telem.flags) && isValidFlags(telem.flags) &&
+        readText(fields, 0, kMaxTelemValueLength, telem.value) && fields.next(telem.label) &&
+        isValidLabel(telem.label))) {
+    return false;
+  }
+  telem.type = telemTypeFromName(type);
+  return true;
+}
+
+bool readTelemVal(FieldReader& fields, TelemValRecord& val) {
+  return readNumber(fields, 0, kMaxIndex, val.index) && fields.next(val.flags) &&
+         isValidFlags(val.flags) && readText(fields, 0, kMaxTelemValueLength, val.value);
+}
+
+bool readParam(FieldReader& fields, ParamRecord& param) {
+  Span type;
+  if (!(readNumber(fields, 0, kMaxIndex, param.index) && fields.next(param.group) &&
+        isValidGroup(param.group) && fields.next(param.key) && isValidKey(param.key) &&
+        fields.next(type) && !type.empty() && fields.next(param.flags) &&
+        isValidFlags(param.flags) && readOptionalSigned(fields, param.hasMin, param.min) &&
+        readOptionalSigned(fields, param.hasMax, param.max))) {
+    return false;
+  }
+  if (param.hasMin && param.hasMax && param.min > param.max) return false;
+  param.type = paramTypeFromName(type);
+  return readNumber(fields, 0, kMaxIndex, param.optCount) &&
+         readText(fields, 0, kMaxParamValueLength, param.value) && fields.next(param.label) &&
+         isValidLabel(param.label);
+}
+
+bool readParamOpt(FieldReader& fields, ParamOptionRecord& opt) {
+  return readNumber(fields, 0, kMaxIndex, opt.paramIndex) &&
+         readNumber(fields, 0, kMaxIndex, opt.optionIndex) &&
+         readText(fields, 1, kMaxParamValueLength, opt.value);
+}
+
 bool readBody(FieldReader& fields, Reply& reply) {
   bool caps = reply.capability == Capability::kCaps;
   switch (reply.kind) {
@@ -226,6 +267,8 @@ bool readBody(FieldReader& fields, Reply& reply) {
       if (reply.capability == Capability::kCmd) return readCommand(fields, reply.command);
       if (reply.capability == Capability::kLight) return readLight(fields, reply.light);
       if (reply.capability == Capability::kAxis) return readAxis(fields, reply.axis);
+      if (reply.capability == Capability::kTelem) return readTelem(fields, reply.telem);
+      if (reply.capability == Capability::kParam) return readParam(fields, reply.param);
       return false;
     case ReplyKind::kOk:
       return fields.next(reply.verb) && readEchoedIndex(fields, reply);
@@ -246,6 +289,10 @@ bool readBody(FieldReader& fields, Reply& reply) {
       return reply.capability == Capability::kCmd && readCommandArg(fields, reply.arg);
     case ReplyKind::kMode:
       return reply.capability == Capability::kLight && readLightMode(fields, reply.lightMode);
+    case ReplyKind::kVal:
+      return reply.capability == Capability::kTelem && readTelemVal(fields, reply.telemVal);
+    case ReplyKind::kOpt:
+      return reply.capability == Capability::kParam && readParamOpt(fields, reply.paramOpt);
   }
   return false;
 }
@@ -381,6 +428,39 @@ void writeBody(LineWriter& line, const Reply& reply) {
         line.optionalSignedNumber(axis.hasPos, axis.pos);
         line.field(axisStateName(axis.state));
         line.field(axis.label);
+      } else if (reply.capability == Capability::kTelem) {
+        const TelemRecord& telem = reply.telem;
+        if (telem.index > kMaxIndex || !isValidGroup(telem.group) || !isValidKey(telem.key) ||
+            telem.type == TelemType::kUnknown || !isValidFlags(telem.flags) ||
+            !isValidLabel(telem.label)) {
+          line.fail();
+        }
+        line.number(telem.index);
+        line.field(telem.group);
+        line.field(telem.key);
+        line.field(telemTypeName(telem.type));
+        writeText(line, telem.unit, 0, kMaxTelemUnitLength);
+        line.field(telem.flags);
+        writeText(line, telem.value, 0, kMaxTelemValueLength);
+        line.field(telem.label);
+      } else if (reply.capability == Capability::kParam) {
+        const ParamRecord& param = reply.param;
+        if (param.index > kMaxIndex || !isValidGroup(param.group) || !isValidKey(param.key) ||
+            param.type == ParamType::kUnknown || !isValidFlags(param.flags) ||
+            (param.hasMin && param.hasMax && param.min > param.max) ||
+            param.optCount > kMaxIndex || !isValidLabel(param.label)) {
+          line.fail();
+        }
+        line.number(param.index);
+        line.field(param.group);
+        line.field(param.key);
+        line.field(paramTypeName(param.type));
+        line.field(param.flags);
+        line.optionalSignedNumber(param.hasMin, param.min);
+        line.optionalSignedNumber(param.hasMax, param.max);
+        line.number(param.optCount);
+        writeText(line, param.value, 0, kMaxParamValueLength);
+        line.field(param.label);
       } else {
         line.fail();
       }
@@ -430,6 +510,28 @@ void writeBody(LineWriter& line, const Reply& reply) {
       line.number(mode.zoneIndex);
       line.number(mode.modeIndex);
       line.field(mode.label);
+      return;
+    }
+    case ReplyKind::kVal: {
+      const TelemValRecord& val = reply.telemVal;
+      if (reply.capability != Capability::kTelem || val.index > kMaxIndex ||
+          !isValidFlags(val.flags)) {
+        line.fail();
+      }
+      line.number(val.index);
+      line.field(val.flags);
+      writeText(line, val.value, 0, kMaxTelemValueLength);
+      return;
+    }
+    case ReplyKind::kOpt: {
+      const ParamOptionRecord& opt = reply.paramOpt;
+      if (reply.capability != Capability::kParam || opt.paramIndex > kMaxIndex ||
+          opt.optionIndex > kMaxIndex) {
+        line.fail();
+      }
+      line.number(opt.paramIndex);
+      line.number(opt.optionIndex);
+      writeText(line, opt.value, 1, kMaxParamValueLength);
       return;
     }
   }

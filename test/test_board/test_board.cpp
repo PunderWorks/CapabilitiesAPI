@@ -579,6 +579,182 @@ void test_axes(void) {
                            ask(board, "CAPI,BOARDA,AXIS,STOP,0"));
 }
 
+class FakeTelem : public TelemHandler {
+ public:
+  uint8_t telemCount() override { return 2; }
+  void telemRecord(uint8_t index, TelemRecord& r) override {
+    if (index == 0) {
+      r.group = Span::of("Power");
+      r.key = Span::of("batt_v");
+      r.type = TelemType::kDec;
+      r.unit = Span::of("V");
+      r.flags = Span::of("");
+      r.value = Span::of("12.4");
+      r.label = Span::of("Battery");
+    } else {
+      r.group = Span::of("Head/Switches");
+      r.key = Span::of("limit_top");
+      r.type = TelemType::kBool;
+      r.unit = Span::of("");
+      r.flags = Span::of("F");
+      r.value = Span::of("1");
+      r.label = Span::of("Top Limit");
+    }
+  }
+};
+
+class FakeParams : public ParamHandler {
+ public:
+  int calls = 0;
+  char lastValue[24] = "";
+  uint8_t lastIndex = 0;
+  Result nextResult = Result::success();
+
+  uint8_t paramCount() override { return 4; }
+  void paramRecord(uint8_t index, ParamRecord& r) override {
+    if (index == 0) {
+      r.group = Span::of("Motor");
+      r.key = Span::of("safe_h");
+      r.type = ParamType::kInt;
+      r.flags = Span::of("A");
+      r.hasMin = true;
+      r.min = 0;
+      r.hasMax = true;
+      r.max = 100;
+      r.optCount = 0;
+      r.value = Span::of("75");
+      r.label = Span::of("Safe Height");
+    } else if (index == 1) {
+      r.group = Span::of("Motor");
+      r.key = Span::of("gear");
+      r.type = ParamType::kEnum;
+      r.flags = Span::of("B");
+      r.optCount = 2;
+      r.value = Span::of("19:1");
+      r.label = Span::of("Gear Ratio");
+    } else if (index == 2) {
+      r.group = Span::of("Safety");
+      r.key = Span::of("expert");
+      r.type = ParamType::kBool;
+      r.flags = Span::of("");
+      r.value = Span::of("0");
+      r.label = Span::of("Expert");
+    } else {
+      r.group = Span::of("");
+      r.key = Span::of("tag");
+      r.type = ParamType::kStr;
+      r.flags = Span::of("R");
+      r.value = Span::of("BoardA");
+      r.label = Span::of("Tag");
+    }
+  }
+  Span paramOption(uint8_t, uint8_t optIndex) override {
+    return optIndex == 0 ? Span::of("6.3:1") : Span::of("19:1");
+  }
+  Result setParam(uint8_t index, Span value) override {
+    ++calls;
+    lastIndex = index;
+    memcpy(lastValue, value.data, value.size);
+    lastValue[value.size] = '\0';
+    return nextResult;
+  }
+  Result saveParams() override {
+    ++calls;
+    return nextResult;
+  }
+  Result resetParams(uint8_t index) override {
+    ++calls;
+    lastIndex = index;
+    return nextResult;
+  }
+};
+
+void test_telem_and_params(void) {
+  FakeTelem telem;
+  FakeParams params;
+  Board board(description("", 0), nullptr, nullptr, 10);
+  board.setTelemHandler(&telem);
+  board.setParamHandler(&params);
+
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,10,0,Board A|"
+      "CAPI,BOARDA,CAPS,CAP,TELEM,1,2|CAPI,BOARDA,CAPS,CAP,PARAM,1,4|CAPI,BOARDA,CAPS,END",
+      ask(board, "CAPI,BOARDA,CAPS?"));
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,TELEM,REC,0,Power,batt_v,dec,V,,12.4,Battery|"
+      "CAPI,BOARDA,TELEM,REC,1,Head/Switches,limit_top,bool,,F,1,Top Limit|"
+      "CAPI,BOARDA,TELEM,END",
+      ask(board, "CAPI,BOARDA,TELEM,LIST?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,TELEM,ERR,LIST?,2,index",
+                           ask(board, "CAPI,BOARDA,TELEM,LIST?,2"));
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,TELEM,VAL,0,,12.4|CAPI,BOARDA,TELEM,VAL,1,F,1|CAPI,BOARDA,TELEM,END",
+      ask(board, "CAPI,BOARDA,TELEM,POLL?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,TELEM,VAL,1,F,1|CAPI,BOARDA,TELEM,END",
+                           ask(board, "CAPI,BOARDA,TELEM,POLL?,1"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,TELEM,ERR,POLL?,2,index",
+                           ask(board, "CAPI,BOARDA,TELEM,POLL?,2"));
+
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,PARAM,REC,0,Motor,safe_h,int,A,0,100,0,75,Safe Height|"
+      "CAPI,BOARDA,PARAM,REC,1,Motor,gear,enum,B,,,2,19:1,Gear Ratio|"
+      "CAPI,BOARDA,PARAM,REC,2,Safety,expert,bool,,,,0,0,Expert|"
+      "CAPI,BOARDA,PARAM,REC,3,,tag,str,R,,,0,BoardA,Tag|"
+      "CAPI,BOARDA,PARAM,END",
+      ask(board, "CAPI,BOARDA,PARAM,LIST?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,OPT,1,0,6.3:1|CAPI,BOARDA,PARAM,OPT,1,1,19:1|"
+                           "CAPI,BOARDA,PARAM,END",
+                           ask(board, "CAPI,BOARDA,PARAM,OPTS?,1"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,ERR,OPTS?,4,index",
+                           ask(board, "CAPI,BOARDA,PARAM,OPTS?,4"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,OK,SET,0",
+                           ask(board, "CAPI,BOARDA,PARAM,SET,0,50"));
+  TEST_ASSERT_EQUAL_STRING("50", params.lastValue);
+  TEST_ASSERT_EQUAL(11, board.configRev());
+  TEST_ASSERT_TRUE(board.dirty());
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,ERR,SET,0,range",
+                           ask(board, "CAPI,BOARDA,PARAM,SET,0,101"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,ERR,SET,0,syntax",
+                           ask(board, "CAPI,BOARDA,PARAM,SET,0,abc"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,OK,SET,1",
+                           ask(board, "CAPI,BOARDA,PARAM,SET,1,6.3:1"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,ERR,SET,1,range",
+                           ask(board, "CAPI,BOARDA,PARAM,SET,1,99:1"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,OK,SET,2",
+                           ask(board, "CAPI,BOARDA,PARAM,SET,2,1"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,ERR,SET,2,range",
+                           ask(board, "CAPI,BOARDA,PARAM,SET,2,yes"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,ERR,SET,3,readonly",
+                           ask(board, "CAPI,BOARDA,PARAM,SET,3,Other"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,OK,SAVE,-",
+                           ask(board, "CAPI,BOARDA,PARAM,SAVE"));
+  TEST_ASSERT_FALSE(board.dirty());
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,OK,RESET,-",
+                           ask(board, "CAPI,BOARDA,PARAM,RESET,*"));
+  TEST_ASSERT_EQUAL(kAllItems, params.lastIndex);
+  TEST_ASSERT_TRUE(board.dirty());
+  int calls = params.calls;
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,PARAM,RESET,*", 1));
+  TEST_ASSERT_EQUAL(calls, params.calls);
+  // Default ParamHandler returns unknown.
+  class BareParams : public ParamHandler {
+   public:
+    uint8_t paramCount() override { return 1; }
+    void paramRecord(uint8_t, ParamRecord& r) override {
+      r.key = Span::of("k");
+      r.type = ParamType::kStr;
+    }
+  };
+  BareParams bare;
+  board.setParamHandler(&bare);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,ERR,SET,0,unknown",
+                           ask(board, "CAPI,BOARDA,PARAM,SET,0,hi"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,ERR,SAVE,-,unknown",
+                           ask(board, "CAPI,BOARDA,PARAM,SAVE"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,PARAM,ERR,RESET,0,unknown",
+                           ask(board, "CAPI,BOARDA,PARAM,RESET,0"));
+}
+
 void test_list_servos(void) {
   Board board(description("", 0), &servos, &commands, 0);
   TEST_ASSERT_EQUAL_STRING(
@@ -863,6 +1039,7 @@ int main(int, char**) {
   RUN_TEST(test_rich_commands_and_sys);
   RUN_TEST(test_lights);
   RUN_TEST(test_axes);
+  RUN_TEST(test_telem_and_params);
   RUN_TEST(test_list_servos);
   RUN_TEST(test_list_commands);
   RUN_TEST(test_writes);

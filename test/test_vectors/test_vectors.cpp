@@ -17,8 +17,9 @@ using namespace capabilities;
 namespace {
 
 const char kBoardId[] = "BOARDA";
-const uint8_t kCapabilities =
-    kServoCapability | kCmdCapability | kSysCapability | kLightCapability | kAxisCapability;
+const uint8_t kCapabilities = kServoCapability | kCmdCapability | kSysCapability |
+                              kLightCapability | kAxisCapability | kTelemCapability |
+                              kParamCapability;
 
 // Builds the canonical `key=value;...` form vector_header.py writes.
 class Items {
@@ -100,24 +101,28 @@ void renderRequest(const Request& r, Items& items) {
     }
   }
   if (r.verb == Verb::kSet) {
-    items.raw("field", servoFieldName(r.field));
-    switch (r.field) {
-      case ServoField::kClosed:
-      case ServoField::kOpen:
-        items.number("us", r.value);
-        break;
-      case ServoField::kSpeed:
-        items.number("ms", r.value);
-        break;
-      case ServoField::kAccel:
-        items.nullable("accel", r.hasValue, r.value);
-        break;
-      case ServoField::kLabel:
-        items.text("label", r.text);
-        break;
-      case ServoField::kGroup:
-        items.text("group", r.text);
-        break;
+    if (r.capability == Capability::kParam) {
+      items.text("value", r.text);
+    } else {
+      items.raw("field", servoFieldName(r.field));
+      switch (r.field) {
+        case ServoField::kClosed:
+        case ServoField::kOpen:
+          items.number("us", r.value);
+          break;
+        case ServoField::kSpeed:
+          items.number("ms", r.value);
+          break;
+        case ServoField::kAccel:
+          items.nullable("accel", r.hasValue, r.value);
+          break;
+        case ServoField::kLabel:
+          items.text("label", r.text);
+          break;
+        case ServoField::kGroup:
+          items.text("group", r.text);
+          break;
+      }
     }
   }
   if (r.verb == Verb::kMoves) {
@@ -224,6 +229,28 @@ void renderReply(const Reply& r, Items& items) {
         items.signedNullable("pos", a.hasPos, a.pos);
         items.raw("state", a.state == AxisState::kUnknown ? "unknown" : axisStateName(a.state));
         items.text("label", a.label);
+      } else if (r.capability == Capability::kTelem) {
+        const TelemRecord& t = r.telem;
+        items.number("n", t.index);
+        items.text("group", t.group);
+        items.text("key", t.key);
+        items.raw("type", t.type == TelemType::kUnknown ? "unknown" : telemTypeName(t.type));
+        items.text("unit", t.unit);
+        items.text("flags", t.flags);
+        items.text("value", t.value);
+        items.text("label", t.label);
+      } else if (r.capability == Capability::kParam) {
+        const ParamRecord& p = r.param;
+        items.number("n", p.index);
+        items.text("group", p.group);
+        items.text("key", p.key);
+        items.raw("type", p.type == ParamType::kUnknown ? "unknown" : paramTypeName(p.type));
+        items.text("flags", p.flags);
+        items.signedNullable("min", p.hasMin, p.min);
+        items.signedNullable("max", p.hasMax, p.max);
+        items.number("opt_count", p.optCount);
+        items.text("value", p.value);
+        items.text("label", p.label);
       } else {
         const CommandRecord& c = r.command;
         items.number("n", c.index);
@@ -262,6 +289,16 @@ void renderReply(const Reply& r, Items& items) {
       items.number("n", r.lightMode.zoneIndex);
       items.number("m", r.lightMode.modeIndex);
       items.text("label", r.lightMode.label);
+      break;
+    case ReplyKind::kVal:
+      items.number("n", r.telemVal.index);
+      items.text("flags", r.telemVal.flags);
+      items.text("value", r.telemVal.value);
+      break;
+    case ReplyKind::kOpt:
+      items.number("n", r.paramOpt.paramIndex);
+      items.number("o", r.paramOpt.optionIndex);
+      items.text("value", r.paramOpt.value);
       break;
   }
 }
@@ -364,7 +401,14 @@ void test_replies(void) {
                          reply.capability == Capability::kAxis &&
                          (reply.axis.unit == AxisUnit::kUnknown ||
                           reply.axis.state == AxisState::kUnknown);
-      if (!unknownState && !unknownArgType && !unknownLightState && !unknownAxis) {
+      bool unknownTelem = reply.kind == ReplyKind::kRecord &&
+                          reply.capability == Capability::kTelem &&
+                          reply.telem.type == TelemType::kUnknown;
+      bool unknownParam = reply.kind == ReplyKind::kRecord &&
+                          reply.capability == Capability::kParam &&
+                          reply.param.type == ParamType::kUnknown;
+      if (!unknownState && !unknownArgType && !unknownLightState && !unknownAxis &&
+          !unknownTelem && !unknownParam) {
         char formatted[kReplyBufferSize];
         TEST_ASSERT_NOT_EQUAL_MESSAGE(0, formatReply(reply, formatted, sizeof(formatted)), where);
         // Formatting then parsing again reads the same.

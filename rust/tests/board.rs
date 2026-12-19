@@ -4,8 +4,9 @@
 use capabilities::{
     ArgType, AxisHandler, Board, BoardDescription, ChecksumStatus, CommandArgRecord, CommandHandler,
     CommandRecord, ErrorReason, FlagCapabilities, Index, LightHandler, LightModeTarget, LightRecord,
-    LightState, MAX_REPLY_LENGTH, MoveEasing, ServoHandler, ServoMove, ServoRecord, ServoSetting, ServoState,
-    SystemHandler, check_checksum, move_duration_ms, percent_to_us,
+    LightState, MAX_REPLY_LENGTH, MoveEasing, ParamHandler, ParamRecord, ParamType, ServoHandler, ServoMove,
+    ServoRecord, ServoSetting, ServoState, SystemHandler, TelemHandler, TelemRecord, TelemType,
+    check_checksum, move_duration_ms, percent_to_us,
 };
 
 struct FakeServo {
@@ -139,8 +140,16 @@ fn description(text: &'static str) -> BoardDescription<'static> {
 
 /// Every line of the answer to `request` from line `from`, without
 /// checksums, joined by `|`. Empty lines show as `-`.
-fn ask<S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, A: AxisHandler>(
-    board: &mut Board<'_, S, C, Y, L, A>,
+fn ask<
+    S: ServoHandler,
+    C: CommandHandler,
+    Y: SystemHandler,
+    L: LightHandler,
+    A: AxisHandler,
+    T: TelemHandler,
+    P: ParamHandler,
+>(
+    board: &mut Board<'_, S, C, Y, L, A, T, P>,
     request: &str,
     from: u8,
 ) -> String {
@@ -696,6 +705,203 @@ fn axes() {
     let calls = board.axes().unwrap().calls;
     assert_eq!(ask(&mut board, "CAPI,BOARDA,AXIS,STOP,*", 1), "-");
     assert_eq!(board.axes().unwrap().calls, calls);
+}
+
+struct FakeTelem;
+
+impl TelemHandler for FakeTelem {
+    fn telem_count(&self) -> u8 {
+        2
+    }
+    fn telem_record(&self, index: u8) -> TelemRecord<'_> {
+        if index == 0 {
+            TelemRecord {
+                group: "Power",
+                key: "batt_v",
+                telem_type: TelemType::Dec,
+                unit: "V",
+                flags: "",
+                value: "12.4",
+                label: "Battery",
+                ..TelemRecord::default()
+            }
+        } else {
+            TelemRecord {
+                group: "Head/Switches",
+                key: "limit_top",
+                telem_type: TelemType::Bool,
+                unit: "",
+                flags: "F",
+                value: "1",
+                label: "Top Limit",
+                ..TelemRecord::default()
+            }
+        }
+    }
+}
+
+struct FakeParams {
+    calls: usize,
+    last_value: String,
+    last_index: Option<Index>,
+}
+
+impl ParamHandler for FakeParams {
+    fn param_count(&self) -> u8 {
+        4
+    }
+    fn param_record(&self, index: u8) -> ParamRecord<'_> {
+        match index {
+            0 => ParamRecord {
+                group: "Motor",
+                key: "safe_h",
+                param_type: ParamType::Int,
+                flags: "A",
+                min: Some(0),
+                max: Some(100),
+                opt_count: 0,
+                value: "75",
+                label: "Safe Height",
+                ..ParamRecord::default()
+            },
+            1 => ParamRecord {
+                group: "Motor",
+                key: "gear",
+                param_type: ParamType::Enum,
+                flags: "B",
+                opt_count: 2,
+                value: "19:1",
+                label: "Gear Ratio",
+                ..ParamRecord::default()
+            },
+            2 => ParamRecord {
+                group: "Safety",
+                key: "expert",
+                param_type: ParamType::Bool,
+                value: "0",
+                label: "Expert",
+                ..ParamRecord::default()
+            },
+            _ => ParamRecord {
+                key: "tag",
+                param_type: ParamType::Str,
+                flags: "R",
+                value: "BoardA",
+                label: "Tag",
+                ..ParamRecord::default()
+            },
+        }
+    }
+    fn param_option(&self, _: u8, opt_index: u8) -> &str {
+        ["6.3:1", "19:1"][usize::from(opt_index)]
+    }
+    fn set_param(&mut self, index: u8, value: &str) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.last_index = Some(Index::Item(index));
+        self.last_value = value.to_string();
+        Ok(())
+    }
+    fn save_params(&mut self) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        Ok(())
+    }
+    fn reset_params(&mut self, index: Index) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.last_index = Some(index);
+        Ok(())
+    }
+}
+
+#[test]
+fn telem_and_params() {
+    let params = FakeParams {
+        calls: 0,
+        last_value: String::new(),
+        last_index: None,
+    };
+    let mut board = Board::new(description(""), 10)
+        .with_telem(FakeTelem)
+        .with_params(params);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CAPS?", 0),
+        "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,10,0,Board A|\
+         CAPI,BOARDA,CAPS,CAP,TELEM,1,2|CAPI,BOARDA,CAPS,CAP,PARAM,1,4|CAPI,BOARDA,CAPS,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,TELEM,LIST?", 0),
+        "CAPI,BOARDA,TELEM,REC,0,Power,batt_v,dec,V,,12.4,Battery|\
+         CAPI,BOARDA,TELEM,REC,1,Head/Switches,limit_top,bool,,F,1,Top Limit|\
+         CAPI,BOARDA,TELEM,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,TELEM,POLL?", 0),
+        "CAPI,BOARDA,TELEM,VAL,0,,12.4|CAPI,BOARDA,TELEM,VAL,1,F,1|CAPI,BOARDA,TELEM,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,TELEM,POLL?,2", 0),
+        "CAPI,BOARDA,TELEM,ERR,POLL?,2,index"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,LIST?", 0),
+        "CAPI,BOARDA,PARAM,REC,0,Motor,safe_h,int,A,0,100,0,75,Safe Height|\
+         CAPI,BOARDA,PARAM,REC,1,Motor,gear,enum,B,,,2,19:1,Gear Ratio|\
+         CAPI,BOARDA,PARAM,REC,2,Safety,expert,bool,,,,0,0,Expert|\
+         CAPI,BOARDA,PARAM,REC,3,,tag,str,R,,,0,BoardA,Tag|\
+         CAPI,BOARDA,PARAM,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,OPTS?,1", 0),
+        "CAPI,BOARDA,PARAM,OPT,1,0,6.3:1|CAPI,BOARDA,PARAM,OPT,1,1,19:1|CAPI,BOARDA,PARAM,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,SET,0,50", 0),
+        "CAPI,BOARDA,PARAM,OK,SET,0"
+    );
+    assert_eq!(board.params().unwrap().last_value, "50");
+    assert_eq!(board.config_rev(), 11);
+    assert!(board.dirty());
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,SET,0,101", 0),
+        "CAPI,BOARDA,PARAM,ERR,SET,0,range"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,SET,0,abc", 0),
+        "CAPI,BOARDA,PARAM,ERR,SET,0,syntax"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,SET,1,6.3:1", 0),
+        "CAPI,BOARDA,PARAM,OK,SET,1"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,SET,1,99:1", 0),
+        "CAPI,BOARDA,PARAM,ERR,SET,1,range"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,SET,2,1", 0),
+        "CAPI,BOARDA,PARAM,OK,SET,2"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,SET,2,yes", 0),
+        "CAPI,BOARDA,PARAM,ERR,SET,2,range"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,SET,3,Other", 0),
+        "CAPI,BOARDA,PARAM,ERR,SET,3,readonly"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,SAVE", 0),
+        "CAPI,BOARDA,PARAM,OK,SAVE,-"
+    );
+    assert!(!board.dirty());
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,PARAM,RESET,*", 0),
+        "CAPI,BOARDA,PARAM,OK,RESET,-"
+    );
+    assert_eq!(board.params().unwrap().last_index, Some(Index::All));
+    assert!(board.dirty());
+    let calls = board.params().unwrap().calls;
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,PARAM,RESET,*", 1), "-");
+    assert_eq!(board.params().unwrap().calls, calls);
 }
 
 #[test]

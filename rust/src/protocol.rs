@@ -44,6 +44,12 @@ pub const MAX_KEY_LENGTH: usize = 16;
 pub const MAX_ARG_DEFAULT_LENGTH: usize = 24;
 /// A `CMD,ARG` detail field (`|`-separated choices or unit).
 pub const MAX_ARG_DETAIL_LENGTH: usize = 48;
+/// A `TELEM,REC` unit string.
+pub const MAX_TELEM_UNIT_LENGTH: usize = 8;
+/// A `TELEM,REC`/`VAL` value string.
+pub const MAX_TELEM_VALUE_LENGTH: usize = 24;
+/// A `PARAM,REC`/`OPT`/`SET` value string.
+pub const MAX_PARAM_VALUE_LENGTH: usize = 16;
 /// The highest item index.
 pub const MAX_INDEX: u8 = 254;
 
@@ -121,6 +127,10 @@ named! {
         Rel = "REL",
         /// Set continuous velocity on an axis.
         Vel = "VEL",
+        /// Poll compact live telemetry values.
+        Poll = "POLL?",
+        /// List allowed option values for an enum parameter.
+        Opts = "OPTS?",
     }
 }
 
@@ -149,6 +159,10 @@ named! {
         Arg = "ARG",
         /// One named mode of a light zone.
         Mode = "MODE",
+        /// Compact live reading of a telemetry channel.
+        Val = "VAL",
+        /// One allowed option value for an enum parameter.
+        Opt = "OPT",
     }
 }
 
@@ -185,6 +199,10 @@ pub enum Capability {
     Light,
     /// `AXIS`: non-servo actuators.
     Axis,
+    /// `TELEM`: read-only live telemetry channels.
+    Telem,
+    /// `PARAM`: typed remote configuration parameters.
+    Param,
 }
 
 impl Capability {
@@ -198,6 +216,8 @@ impl Capability {
             Capability::Sys => "SYS",
             Capability::Light => "LIGHT",
             Capability::Axis => "AXIS",
+            Capability::Telem => "TELEM",
+            Capability::Param => "PARAM",
         }
     }
 
@@ -212,6 +232,8 @@ impl Capability {
             "SYS" => Some(Capability::Sys),
             "LIGHT" => Some(Capability::Light),
             "AXIS" => Some(Capability::Axis),
+            "TELEM" => Some(Capability::Telem),
+            "PARAM" => Some(Capability::Param),
             _ => None,
         }
     }
@@ -231,6 +253,10 @@ pub struct CapabilitySet {
     pub light: bool,
     /// It answers AXIS requests.
     pub axis: bool,
+    /// It answers TELEM requests.
+    pub telem: bool,
+    /// It answers PARAM requests.
+    pub param: bool,
 }
 
 impl CapabilitySet {
@@ -244,6 +270,8 @@ impl CapabilitySet {
             Capability::Sys => self.sys,
             Capability::Light => self.light,
             Capability::Axis => self.axis,
+            Capability::Telem => self.telem,
+            Capability::Param => self.param,
         }
     }
 }
@@ -493,6 +521,92 @@ impl ArgType {
     }
 }
 
+/// Value type hint for `TELEM,REC`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TelemType {
+    /// Integer value.
+    #[default]
+    Int,
+    /// Decimal value.
+    Dec,
+    /// Boolean value (`0`/`1`).
+    Bool,
+    /// Free text value.
+    Str,
+    /// A type this crate doesn't know, read from a newer board. It can't be
+    /// written.
+    Unknown,
+}
+
+impl TelemType {
+    /// The name on the wire, or `None` for `Unknown`.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self {
+            TelemType::Int => Some("int"),
+            TelemType::Dec => Some("dec"),
+            TelemType::Bool => Some("bool"),
+            TelemType::Str => Some("str"),
+            TelemType::Unknown => None,
+        }
+    }
+
+    /// The type with this wire name. Unknown names read as `Unknown`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "int" => TelemType::Int,
+            "dec" => TelemType::Dec,
+            "bool" => TelemType::Bool,
+            "str" => TelemType::Str,
+            _ => TelemType::Unknown,
+        }
+    }
+}
+
+/// Parameter type for `PARAM,REC`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ParamType {
+    /// Signed integer parameter.
+    #[default]
+    Int,
+    /// Boolean parameter (`0`/`1`).
+    Bool,
+    /// Enumerated option parameter.
+    Enum,
+    /// Free text string parameter.
+    Str,
+    /// A type this crate doesn't know, read from a newer board. It can't be
+    /// written.
+    Unknown,
+}
+
+impl ParamType {
+    /// The name on the wire, or `None` for `Unknown`.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self {
+            ParamType::Int => Some("int"),
+            ParamType::Bool => Some("bool"),
+            ParamType::Enum => Some("enum"),
+            ParamType::Str => Some("str"),
+            ParamType::Unknown => None,
+        }
+    }
+
+    /// The type with this wire name. Unknown names read as `Unknown`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "int" => ParamType::Int,
+            "bool" => ParamType::Bool,
+            "enum" => ParamType::Enum,
+            "str" => ParamType::Str,
+            _ => ParamType::Unknown,
+        }
+    }
+}
+
 named! {
     /// Why a request couldn't be carried out.
     ErrorReason {
@@ -546,9 +660,21 @@ mod tests {
             Capability::Sys,
             Capability::Light,
             Capability::Axis,
+            Capability::Telem,
+            Capability::Param,
         ] {
             assert_eq!(Capability::from_name(capability.name()), Some(capability));
         }
+        for t in [TelemType::Int, TelemType::Dec, TelemType::Bool, TelemType::Str] {
+            assert_eq!(TelemType::from_name(t.name().unwrap()), t);
+        }
+        assert_eq!(TelemType::Unknown.name(), None);
+        assert_eq!(TelemType::from_name("float"), TelemType::Unknown);
+        for t in [ParamType::Int, ParamType::Bool, ParamType::Enum, ParamType::Str] {
+            assert_eq!(ParamType::from_name(t.name().unwrap()), t);
+        }
+        assert_eq!(ParamType::Unknown.name(), None);
+        assert_eq!(ParamType::from_name("custom"), ParamType::Unknown);
         for unit in [
             AxisUnit::Percent,
             AxisUnit::Degrees,
@@ -617,6 +743,8 @@ mod tests {
         assert!(!servo.contains(Capability::Sys));
         assert!(!servo.contains(Capability::Light));
         assert!(!servo.contains(Capability::Axis));
+        assert!(!servo.contains(Capability::Telem));
+        assert!(!servo.contains(Capability::Param));
         assert!(!servo.contains(Capability::Caps));
         assert!(
             CapabilitySet {
@@ -645,6 +773,20 @@ mod tests {
                 ..CapabilitySet::default()
             }
             .contains(Capability::Axis)
+        );
+        assert!(
+            CapabilitySet {
+                telem: true,
+                ..CapabilitySet::default()
+            }
+            .contains(Capability::Telem)
+        );
+        assert!(
+            CapabilitySet {
+                param: true,
+                ..CapabilitySet::default()
+            }
+            .contains(Capability::Param)
         );
     }
 }

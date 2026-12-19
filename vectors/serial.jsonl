@@ -212,3 +212,43 @@
 {"dir":"reply","line":"CAPI,BOARDA,AXIS,REC,0,,H,pct,100,0,0,idle,Bad*5A","ignore":true}
 {"dir":"reply","line":"CAPI,BOARDA,AXIS,REC,0,,H,,0,100,0,idle,Bad*49","ignore":true}
 {"dir":"reply","line":"CAPI,BOARDA,AXIS,REC,0,,H,pct,0,100,0,,Bad*37","ignore":true}
+{"dir":"request","line":"CAPI,BOARDA,TELEM,LIST?*87","expect":{"board":"BOARDA","cap":"TELEM","verb":"LIST?"}}
+{"dir":"request","line":"CAPI,BOARDA,TELEM,LIST?,0*1F","expect":{"board":"BOARDA","cap":"TELEM","verb":"LIST?","n":0}}
+{"dir":"request","line":"CAPI,BOARDA,TELEM,POLL?*4D","expect":{"board":"BOARDA","cap":"TELEM","verb":"POLL?"}}
+{"dir":"request","line":"CAPI,BOARDA,TELEM,POLL?,2*7E","expect":{"board":"BOARDA","cap":"TELEM","verb":"POLL?","n":2}}
+{"dir":"request","line":"CAPI,BOARDA,TELEM,SET,0,1*35","error":{"verb":"SET","n":null,"reason":"unknown"}}
+{"dir":"request","line":"CAPI,BOARDA,SERVO,POLL?*FE","error":{"verb":"POLL?","n":null,"reason":"unknown"}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,LIST?*45","expect":{"board":"BOARDA","cap":"PARAM","verb":"LIST?"}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,LIST?,1*DF","expect":{"board":"BOARDA","cap":"PARAM","verb":"LIST?","n":1}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,OPTS?,1*0A","expect":{"board":"BOARDA","cap":"PARAM","verb":"OPTS?","n":1}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,SET,0,19:1*8D","expect":{"board":"BOARDA","cap":"PARAM","verb":"SET","n":0,"value":"19:1"}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,SET,2,*3D","expect":{"board":"BOARDA","cap":"PARAM","verb":"SET","n":2,"value":""}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,SAVE*9B","expect":{"board":"BOARDA","cap":"PARAM","verb":"SAVE"}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,RESET,1*99","expect":{"board":"BOARDA","cap":"PARAM","verb":"RESET","n":1}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,RESET,**D8","expect":{"board":"BOARDA","cap":"PARAM","verb":"RESET","n":"*"}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,SET,0*9E","error":{"verb":"SET","n":0,"reason":"syntax"}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,SET,0,0123456789ABCDEFG*87","error":{"verb":"SET","n":0,"reason":"range"}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,OPTS?*5F","error":{"verb":"OPTS?","n":null,"reason":"syntax"}}
+{"dir":"request","line":"CAPI,BOARDA,PARAM,POLL?*8F","error":{"verb":"POLL?","n":null,"reason":"unknown"}}
+{"dir":"reply","line":"CAPI,BOARDA,TELEM,REC,0,Power,batt_v,dec,V,,12.4,Battery*DC","expect":{"board":"BOARDA","cap":"TELEM","kind":"REC","n":0,"group":"Power","key":"batt_v","type":"dec","unit":"V","flags":"","value":"12.4","label":"Battery"}}
+{"dir":"reply","line":"CAPI,BOARDA,TELEM,REC,1,Head/Switches,limit_top,bool,,F,1,Top Limit*9C","expect":{"board":"BOARDA","cap":"TELEM","kind":"REC","n":1,"group":"Head/Switches","key":"limit_top","type":"bool","unit":"","flags":"F","value":"1","label":"Top Limit"}}
+{"dir":"reply","line":"CAPI,BOARDA,TELEM,REC,2,,fault_cnt,int,,W,3,Faults*B4","expect":{"board":"BOARDA","cap":"TELEM","kind":"REC","n":2,"group":"","key":"fault_cnt","type":"int","unit":"","flags":"W","value":"3","label":"Faults"}}
+{"dir":"reply","line":"CAPI,BOARDA,TELEM,REC,3,,mode,str,,,idle,Mode*CD","expect":{"board":"BOARDA","cap":"TELEM","kind":"REC","n":3,"group":"","key":"mode","type":"str","unit":"","flags":"","value":"idle","label":"Mode"}}
+{"dir":"reply","line":"CAPI,BOARDA,TELEM,REC,4,,future,float,,,1.5,Future*05","expect":{"board":"BOARDA","cap":"TELEM","kind":"REC","n":4,"group":"","key":"future","type":"unknown","unit":"","flags":"","value":"1.5","label":"Future"}}
+{"dir":"reply","line":"CAPI,BOARDA,TELEM,VAL,0,,12.4*DD","expect":{"board":"BOARDA","cap":"TELEM","kind":"VAL","n":0,"flags":"","value":"12.4"}}
+{"dir":"reply","line":"CAPI,BOARDA,TELEM,VAL,1,FW,1*2C","expect":{"board":"BOARDA","cap":"TELEM","kind":"VAL","n":1,"flags":"FW","value":"1"}}
+{"dir":"reply","line":"CAPI,BOARDA,TELEM,END*5F","expect":{"board":"BOARDA","cap":"TELEM","kind":"END"}}
+{"dir":"reply","line":"CAPI,BOARDA,TELEM,REC,0,,bad key,int,,,0,Bad*AD","ignore":true}
+{"dir":"reply","line":"CAPI,BOARDA,TELEM,REC,0,,ok,,,,0,Bad*F7","ignore":true}
+{"dir":"reply","line":"CAPI,BOARDA,SERVO,VAL,0,,1*0E","ignore":true}
+{"dir":"reply","line":"CAPI,BOARDA,PARAM,REC,0,Motor,safe_h,int,A,0,100,0,75,Safe Height*62","expect":{"board":"BOARDA","cap":"PARAM","kind":"REC","n":0,"group":"Motor","key":"safe_h","type":"int","flags":"A","min":0,"max":100,"opt_count":0,"value":"75","label":"Safe Height"}}
+{"dir":"reply","line":"CAPI,BOARDA,PARAM,REC,1,Motor,gear,enum,B,,,3,19:1,Gear Ratio*58","expect":{"board":"BOARDA","cap":"PARAM","kind":"REC","n":1,"group":"Motor","key":"gear","type":"enum","flags":"B","min":null,"max":null,"opt_count":3,"value":"19:1","label":"Gear Ratio"}}
+{"dir":"reply","line":"CAPI,BOARDA,PARAM,REC,2,Safety,expert,bool,,,,0,0,Expert Mode*E1","expect":{"board":"BOARDA","cap":"PARAM","kind":"REC","n":2,"group":"Safety","key":"expert","type":"bool","flags":"","min":null,"max":null,"opt_count":0,"value":"0","label":"Expert Mode"}}
+{"dir":"reply","line":"CAPI,BOARDA,PARAM,REC,3,,tag,str,R,,,0,BoardA,Board Tag*9E","expect":{"board":"BOARDA","cap":"PARAM","kind":"REC","n":3,"group":"","key":"tag","type":"str","flags":"R","min":null,"max":null,"opt_count":0,"value":"BoardA","label":"Board Tag"}}
+{"dir":"reply","line":"CAPI,BOARDA,PARAM,REC,4,,x,custom,,,,0,abc,Future*55","expect":{"board":"BOARDA","cap":"PARAM","kind":"REC","n":4,"group":"","key":"x","type":"unknown","flags":"","min":null,"max":null,"opt_count":0,"value":"abc","label":"Future"}}
+{"dir":"reply","line":"CAPI,BOARDA,PARAM,OPT,1,0,6.3:1*C4","expect":{"board":"BOARDA","cap":"PARAM","kind":"OPT","n":1,"o":0,"value":"6.3:1"}}
+{"dir":"reply","line":"CAPI,BOARDA,PARAM,OK,SET,0*43","expect":{"board":"BOARDA","cap":"PARAM","kind":"OK","verb":"SET","n":0}}
+{"dir":"reply","line":"CAPI,BOARDA,PARAM,END*A1","expect":{"board":"BOARDA","cap":"PARAM","kind":"END"}}
+{"dir":"reply","line":"CAPI,BOARDA,PARAM,REC,0,,x,int,,10,5,0,7,Bad*90","ignore":true}
+{"dir":"reply","line":"CAPI,BOARDA,PARAM,OPT,1,0,*8D","ignore":true}
+{"dir":"reply","line":"CAPI,BOARDA,CMD,OPT,0,0,x*B5","ignore":true}

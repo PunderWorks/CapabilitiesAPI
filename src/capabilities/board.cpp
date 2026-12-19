@@ -88,6 +88,8 @@ Board::Board(const BoardDescription& description, ServoHandler* servos, CommandH
       system_(nullptr),
       lights_(nullptr),
       axes_(nullptr),
+      telem_(nullptr),
+      params_(nullptr),
       commandPrefixFlags_(nullptr),
       configRev_(configRev),
       dirty_(false) {
@@ -104,7 +106,9 @@ uint8_t Board::capabilityMask() const {
                               (commands_ ? kCmdCapability : 0) |
                               (system_ ? kSysCapability : 0) |
                               (lights_ ? kLightCapability : 0) |
-                              (axes_ ? kAxisCapability : 0));
+                              (axes_ ? kAxisCapability : 0) |
+                              (telem_ ? kTelemCapability : 0) |
+                              (params_ ? kParamCapability : 0));
 }
 
 BoardInfo Board::info() const {
@@ -165,9 +169,15 @@ Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out
       if (request.capability == Capability::kServo) return listServos(request, lineIndex, out, outSize);
       if (request.capability == Capability::kLight) return listLights(request, lineIndex, out, outSize);
       if (request.capability == Capability::kAxis) return listAxes(request, lineIndex, out, outSize);
+      if (request.capability == Capability::kTelem) return listTelem(request, lineIndex, out, outSize);
+      if (request.capability == Capability::kParam) return listParams(request, lineIndex, out, outSize);
       return listCommands(request, lineIndex, out, outSize);
     case Verb::kModes:
       return listLightModes(request, lineIndex, out, outSize);
+    case Verb::kPoll:
+      return pollTelem(request, lineIndex, out, outSize);
+    case Verb::kOpts:
+      return listParamOpts(request, lineIndex, out, outSize);
     default:
       break;
   }
@@ -177,6 +187,7 @@ Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out
   if (request.capability == Capability::kSys) return systemWrite(request, out, outSize);
   if (request.capability == Capability::kLight) return lightWrite(request, out, outSize);
   if (request.capability == Capability::kAxis) return axisWrite(request, out, outSize);
+  if (request.capability == Capability::kParam) return paramWrite(request, out, outSize);
   return servoWrite(request, out, outSize);
 }
 
@@ -253,6 +264,18 @@ Answer Board::discovery(const Request& request, uint8_t lineIndex, char* out, si
     cap.entry.name = Span::of(capabilityName(Capability::kAxis));
     cap.entry.hasCount = true;
     cap.entry.count = axes_->axisCount();
+    return write(cap, true, out, outSize);
+  }
+  if (telem_ && lineIndex == line++) {
+    cap.entry.name = Span::of(capabilityName(Capability::kTelem));
+    cap.entry.hasCount = true;
+    cap.entry.count = telem_->telemCount();
+    return write(cap, true, out, outSize);
+  }
+  if (params_ && lineIndex == line++) {
+    cap.entry.name = Span::of(capabilityName(Capability::kParam));
+    cap.entry.hasCount = true;
+    cap.entry.count = params_->paramCount();
     return write(cap, true, out, outSize);
   }
   for (const FlagCapability& flag : kFlagCapabilities) {
@@ -518,6 +541,166 @@ Answer Board::axisWrite(const Request& request, char* out, size_t outSize) {
       default:
         break;
     }
+  }
+  if (!result.ok) return error(request, result.reason, out, outSize);
+  Reply reply = baseReply(request, ReplyKind::kOk);
+  reply.verb = request.verbName;
+  reply.hasIndex = request.hasIndex;
+  reply.index = request.index;
+  return write(reply, false, out, outSize);
+}
+
+Answer Board::listTelem(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const {
+  uint8_t count = telem_->telemCount();
+  uint8_t first = 0;
+  uint8_t records = count;
+  if (request.hasIndex) {
+    if (request.index >= count) {
+      return lineIndex == 0 ? error(request, ErrorReason::kIndex, out, outSize) : nothing();
+    }
+    first = request.index;
+    records = 1;
+  }
+  if (lineIndex < records) {
+    Reply reply = baseReply(request, ReplyKind::kRecord);
+    reply.telem = TelemRecord();
+    telem_->telemRecord(static_cast<uint8_t>(first + lineIndex), reply.telem);
+    reply.telem.index = static_cast<uint8_t>(first + lineIndex);
+    return write(reply, true, out, outSize);
+  }
+  if (lineIndex == records) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  return nothing();
+}
+
+Answer Board::pollTelem(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const {
+  uint8_t count = telem_->telemCount();
+  uint8_t first = 0;
+  uint8_t records = count;
+  if (request.hasIndex) {
+    if (request.index >= count) {
+      return lineIndex == 0 ? error(request, ErrorReason::kIndex, out, outSize) : nothing();
+    }
+    first = request.index;
+    records = 1;
+  }
+  if (lineIndex < records) {
+    uint8_t idx = static_cast<uint8_t>(first + lineIndex);
+    TelemRecord rec = TelemRecord();
+    telem_->telemRecord(idx, rec);
+    Reply reply = baseReply(request, ReplyKind::kVal);
+    reply.telemVal.index = idx;
+    reply.telemVal.flags = rec.flags;
+    reply.telemVal.value = rec.value;
+    return write(reply, true, out, outSize);
+  }
+  if (lineIndex == records) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  return nothing();
+}
+
+Answer Board::listParams(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const {
+  uint8_t count = params_->paramCount();
+  uint8_t first = 0;
+  uint8_t records = count;
+  if (request.hasIndex) {
+    if (request.index >= count) {
+      return lineIndex == 0 ? error(request, ErrorReason::kIndex, out, outSize) : nothing();
+    }
+    first = request.index;
+    records = 1;
+  }
+  if (lineIndex < records) {
+    Reply reply = baseReply(request, ReplyKind::kRecord);
+    reply.param = ParamRecord();
+    params_->paramRecord(static_cast<uint8_t>(first + lineIndex), reply.param);
+    reply.param.index = static_cast<uint8_t>(first + lineIndex);
+    return write(reply, true, out, outSize);
+  }
+  if (lineIndex == records) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  return nothing();
+}
+
+Answer Board::listParamOpts(const Request& request, uint8_t lineIndex, char* out,
+                            size_t outSize) const {
+  if (request.index >= params_->paramCount()) {
+    return lineIndex == 0 ? error(request, ErrorReason::kIndex, out, outSize) : nothing();
+  }
+  ParamRecord rec = ParamRecord();
+  params_->paramRecord(request.index, rec);
+  if (lineIndex < rec.optCount) {
+    Reply reply = baseReply(request, ReplyKind::kOpt);
+    reply.paramOpt.paramIndex = request.index;
+    reply.paramOpt.optionIndex = lineIndex;
+    reply.paramOpt.value = params_->paramOption(request.index, lineIndex);
+    return write(reply, true, out, outSize);
+  }
+  if (lineIndex == rec.optCount) {
+    return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  }
+  return nothing();
+}
+
+Answer Board::paramWrite(const Request& request, char* out, size_t outSize) {
+  static constexpr int32_t kInt32Min = static_cast<int32_t>(-2147483647L - 1L);
+  static constexpr int32_t kInt32Max = static_cast<int32_t>(2147483647L);
+  bool oneParam = request.hasIndex && request.index != kAllItems;
+  if (oneParam && request.index >= params_->paramCount()) {
+    return error(request, ErrorReason::kIndex, out, outSize);
+  }
+  Result result = Result::failure(ErrorReason::kUnknown);
+  switch (request.verb) {
+    case Verb::kSet: {
+      ParamRecord rec = ParamRecord();
+      params_->paramRecord(request.index, rec);
+      if (rec.flags.contains('R')) return error(request, ErrorReason::kReadonly, out, outSize);
+      switch (rec.type) {
+        case ParamType::kInt: {
+          int32_t parsed = 0;
+          NumberStatus status = parseSignedDecimal(
+              request.text, rec.hasMin ? rec.min : kInt32Min, rec.hasMax ? rec.max : kInt32Max,
+              parsed);
+          if (status != NumberStatus::kOk) {
+            return error(request,
+                         status == NumberStatus::kRange ? ErrorReason::kRange : ErrorReason::kSyntax,
+                         out, outSize);
+          }
+          break;
+        }
+        case ParamType::kBool:
+          if (!request.text.equals("0") && !request.text.equals("1")) {
+            return error(request, ErrorReason::kRange, out, outSize);
+          }
+          break;
+        case ParamType::kEnum:
+          if (rec.optCount > 0) {
+            bool matched = false;
+            for (uint8_t o = 0; o < rec.optCount; ++o) {
+              if (params_->paramOption(request.index, o).equals(request.text)) {
+                matched = true;
+                break;
+              }
+            }
+            if (!matched) return error(request, ErrorReason::kRange, out, outSize);
+          }
+          break;
+        case ParamType::kStr:
+          break;
+        case ParamType::kUnknown:
+          return error(request, ErrorReason::kUnknown, out, outSize);
+      }
+      result = params_->setParam(request.index, request.text);
+      if (result.ok) settingsChanged();
+      break;
+    }
+    case Verb::kSave:
+      result = params_->saveParams();
+      if (result.ok) settingsSaved();
+      break;
+    case Verb::kReset:
+      result = params_->resetParams(request.index);
+      if (result.ok) settingsChanged();
+      break;
+    default:
+      break;
   }
   if (!result.ok) return error(request, result.reason, out, outSize);
   Reply reply = baseReply(request, ReplyKind::kOk);

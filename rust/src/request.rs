@@ -2,11 +2,12 @@
 
 use crate::checksum::{ChecksumStatus, check_checksum};
 use crate::protocol::{
-    Capability, CapabilitySet, ErrorReason, MAX_INDEX, MAX_REQUEST_LENGTH, MoveEasing, ServoField, Verb,
+    Capability, CapabilitySet, ErrorReason, MAX_INDEX, MAX_PARAM_VALUE_LENGTH, MAX_REQUEST_LENGTH,
+    MoveEasing, ServoField, Verb,
 };
 use crate::text::{
     FieldReader, NumberError, is_printable, is_valid_board_id, is_valid_group, is_valid_label,
-    is_valid_nonce, parse_decimal, parse_hex, parse_rgb, parse_signed_decimal,
+    is_valid_nonce, is_valid_text, parse_decimal, parse_hex, parse_rgb, parse_signed_decimal,
 };
 use crate::writer::LineWriter;
 
@@ -201,6 +202,28 @@ pub enum RequestBody<'a> {
         /// The axis, or all of them.
         index: Index,
     },
+    /// `TELEM,POLL?`: poll compact live telemetry values.
+    Poll {
+        /// The channel, or `None` for all.
+        index: Option<u8>,
+    },
+    /// `PARAM,OPTS?`: list allowed option values for an enum parameter.
+    Opts {
+        /// The parameter.
+        index: u8,
+    },
+    /// `PARAM,SET`: set the live value of a parameter.
+    ParamSet {
+        /// The parameter.
+        index: u8,
+        /// The new value text.
+        value: &'a str,
+    },
+    /// `PARAM,RESET`: restore defaults for one or all parameters.
+    ParamReset {
+        /// The parameter, or all of them.
+        index: Index,
+    },
 }
 
 impl RequestBody<'_> {
@@ -211,9 +234,9 @@ impl RequestBody<'_> {
             RequestBody::Who { .. } => Verb::Who,
             RequestBody::CapsQuery => Verb::CapsQuery,
             RequestBody::List { .. } => Verb::List,
-            RequestBody::Set { .. } => Verb::Set,
+            RequestBody::Set { .. } | RequestBody::ParamSet { .. } => Verb::Set,
             RequestBody::Save => Verb::Save,
-            RequestBody::Reset { .. } | RequestBody::SysReset => Verb::Reset,
+            RequestBody::Reset { .. } | RequestBody::SysReset | RequestBody::ParamReset { .. } => Verb::Reset,
             RequestBody::Move { .. } | RequestBody::AxisMove { .. } => Verb::Move,
             RequestBody::Moves { .. } => Verb::Moves,
             RequestBody::Home | RequestBody::AxisHome { .. } => Verb::Home,
@@ -227,6 +250,8 @@ impl RequestBody<'_> {
             RequestBody::Mode { .. } => Verb::Mode,
             RequestBody::AxisRel { .. } => Verb::Rel,
             RequestBody::AxisVel { .. } => Verb::Vel,
+            RequestBody::Poll { .. } => Verb::Poll,
+            RequestBody::Opts { .. } => Verb::Opts,
         }
     }
 
@@ -235,20 +260,24 @@ impl RequestBody<'_> {
     pub const fn index(&self) -> Option<Index> {
         match *self {
             RequestBody::List { index: Some(index) }
+            | RequestBody::Poll { index: Some(index) }
             | RequestBody::Set { index, .. }
             | RequestBody::Move { index, .. }
             | RequestBody::Modes { index }
             | RequestBody::Mode { index, .. }
             | RequestBody::AxisMove { index, .. }
             | RequestBody::AxisRel { index, .. }
-            | RequestBody::AxisVel { index, .. } => Some(Index::Item(index)),
+            | RequestBody::AxisVel { index, .. }
+            | RequestBody::Opts { index }
+            | RequestBody::ParamSet { index, .. } => Some(Index::Item(index)),
             RequestBody::Reset { index }
             | RequestBody::Relax { index }
             | RequestBody::Power { index, .. }
             | RequestBody::Bright { index, .. }
             | RequestBody::Color { index, .. }
             | RequestBody::AxisHome { index }
-            | RequestBody::AxisStop { index } => Some(index),
+            | RequestBody::AxisStop { index }
+            | RequestBody::ParamReset { index } => Some(index),
             _ => None,
         }
     }
@@ -562,6 +591,47 @@ fn read_axis<'a>(
     }
 }
 
+fn read_telem<'a>(
+    verb: Verb,
+    fields: &mut FieldReader<'a>,
+    seen: &mut Option<u8>,
+) -> Result<RequestBody<'a>, ErrorReason> {
+    match verb {
+        Verb::List => read_list(fields, seen),
+        Verb::Poll => match read_list(fields, seen)? {
+            RequestBody::List { index } => Ok(RequestBody::Poll { index }),
+            _ => Err(ErrorReason::Unknown),
+        },
+        _ => Err(ErrorReason::Unknown),
+    }
+}
+
+fn read_param<'a>(
+    verb: Verb,
+    fields: &mut FieldReader<'a>,
+    seen: &mut Option<u8>,
+) -> Result<RequestBody<'a>, ErrorReason> {
+    match verb {
+        Verb::List => read_list(fields, seen),
+        Verb::Opts => Ok(RequestBody::Opts {
+            index: read_item(fields.next(), seen)?,
+        }),
+        Verb::Set => {
+            let index = read_item(fields.next(), seen)?;
+            let value = fields.next().ok_or(ErrorReason::Syntax)?;
+            if !is_valid_text(value, 0, MAX_PARAM_VALUE_LENGTH) || value.contains('*') {
+                return Err(ErrorReason::Range);
+            }
+            Ok(RequestBody::ParamSet { index, value })
+        }
+        Verb::Save => Ok(RequestBody::Save),
+        Verb::Reset => Ok(RequestBody::ParamReset {
+            index: read_index(fields.next(), seen)?,
+        }),
+        _ => Err(ErrorReason::Unknown),
+    }
+}
+
 /// Reads one request line, without its terminator, as the board `board_id`
 /// that answers requests for `capabilities`.
 #[must_use]
@@ -638,6 +708,8 @@ pub fn parse_request<'a>(line: &'a [u8], board_id: &str, capabilities: Capabilit
         Some(verb) if capability == Capability::Servo => read_servo(verb, &mut fields, &mut error.index),
         Some(verb) if capability == Capability::Light => read_light(verb, &mut fields, &mut error.index),
         Some(verb) if capability == Capability::Axis => read_axis(verb, &mut fields, &mut error.index),
+        Some(verb) if capability == Capability::Telem => read_telem(verb, &mut fields, &mut error.index),
+        Some(verb) if capability == Capability::Param => read_param(verb, &mut fields, &mut error.index),
         Some(verb) if capability == Capability::Sys => read_sys(verb),
         Some(Verb::List) => read_list(&mut fields, &mut error.index),
         _ => Err(ErrorReason::Unknown),
@@ -654,7 +726,9 @@ fn write_item(line: &mut LineWriter, index: u8) -> Option<()> {
 
 fn format_body(line: &mut LineWriter, capability: Capability, body: RequestBody) -> Option<()> {
     match body {
-        RequestBody::List { index: Some(index) } => write_item(line, index),
+        RequestBody::List { index: Some(index) } | RequestBody::Poll { index: Some(index) } => {
+            write_item(line, index)
+        }
         RequestBody::Reset { index } | RequestBody::Relax { index } => match index {
             Index::All => {
                 line.field("*");
@@ -711,7 +785,32 @@ fn format_body(line: &mut LineWriter, capability: Capability, body: RequestBody)
             (capability == Capability::Axis).then_some(())?;
             format_axis(line, body)
         }
+        RequestBody::Opts { .. } | RequestBody::ParamSet { .. } | RequestBody::ParamReset { .. } => {
+            (capability == Capability::Param).then_some(())?;
+            format_param(line, body)
+        }
         _ => Some(()),
+    }
+}
+
+fn format_param(line: &mut LineWriter, body: RequestBody) -> Option<()> {
+    match body {
+        RequestBody::Opts { index } => write_item(line, index),
+        RequestBody::ParamSet { index, value }
+            if is_valid_text(value, 0, MAX_PARAM_VALUE_LENGTH) && !value.contains('*') =>
+        {
+            write_item(line, index)?;
+            line.field(value);
+            Some(())
+        }
+        RequestBody::ParamReset { index } => {
+            match index {
+                Index::All => line.field("*"),
+                Index::Item(index) => write_item(line, index)?,
+            }
+            Some(())
+        }
+        _ => None,
     }
 }
 
@@ -863,6 +962,23 @@ pub fn format_request(request: &Request, buffer: &mut [u8]) -> Option<usize> {
     {
         return None;
     }
+    if request.capability == Capability::Telem
+        && !matches!(body, RequestBody::List { .. } | RequestBody::Poll { .. })
+    {
+        return None;
+    }
+    if request.capability == Capability::Param
+        && !matches!(
+            body,
+            RequestBody::List { .. }
+                | RequestBody::Opts { .. }
+                | RequestBody::ParamSet { .. }
+                | RequestBody::Save
+                | RequestBody::ParamReset { .. }
+        )
+    {
+        return None;
+    }
     line.field(request.capability.name());
     line.field(body.verb().name());
     format_body(&mut line, request.capability, *body)?;
@@ -879,6 +995,8 @@ mod tests {
         sys: true,
         light: true,
         axis: true,
+        telem: true,
+        param: true,
     };
 
     fn format(request: &Request) -> Option<String> {

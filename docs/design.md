@@ -259,6 +259,18 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
   states. Keeping `AXIS` separate preserves `SERVO` simplicity and lets boards with interlocks
   return `interlock` on unsafe moves.
 
+### Telemetry (`TELEM` v1) and remote config (`PARAM` v1)
+
+- **Decision:** add `TELEM` v1 (`CAP,TELEM,1,<count>`) for read-only live sensors, switches, and
+  fault/warning flags with a compact `POLL?`/`VAL` path, and `PARAM` v1 (`CAP,PARAM,1,<count>`)
+  for generic typed config/calibration (`int`, `bool`, `enum`, `str`) with `OPTS?`, `SET`, `SAVE`,
+  and `RESET`.
+- **Why:** boards need a standard way to expose live status (battery voltage, limit switches,
+  faults, active modes) and generic settings (gear ratios, thresholds, polarities, expert mode)
+  without baking board-specific fields or interactive wizard state machines into the protocol.
+  Keeping `PARAM` option strings behind `OPTS?,<n>` and `TELEM` polling behind `POLL?` keeps
+  lines compact on low-bandwidth serial/mesh links.
+
 ### How the definition is written
 
 - **The definition:** a prose spec ([model.md](model.md), [serial.md](serial.md)) and shared test

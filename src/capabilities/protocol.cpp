@@ -4,12 +4,13 @@ namespace capabilities {
 
 namespace {
 
-const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD", "SYS", "LIGHT", "AXIS"};
+const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD",   "SYS",
+                                        "LIGHT", "AXIS",  "TELEM", "PARAM"};
 const char* const kVerbNames[] = {"WHO?",   "CAPS?", "LIST?",  "SET",   "SAVE",   "RESET", "MOVE",
                                   "MOVES",  "HOME",  "RELAX",  "STOP",  "REBOOT", "MODES?", "POWER",
-                                  "BRIGHT", "COLOR", "MODE",   "REL",   "VEL"};
-const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP",    "REC", "OK",
-                                       "ERR",  "END", "PREFIX", "ARG", "MODE"};
+                                  "BRIGHT", "COLOR", "MODE",   "REL",   "VEL",    "POLL?",  "OPTS?"};
+const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP",    "REC", "OK",  "ERR",
+                                       "END",  "PREFIX", "ARG", "MODE", "VAL", "OPT"};
 const char* const kServoFieldNames[] = {"CLOSED", "OPEN", "SPEED", "ACCEL", "LABEL", "GROUP"};
 const char* const kServoStateNames[] = {"idle", "moving", "held", "fault"};
 const char* const kLightStateNames[] = {"off", "on", "fault"};
@@ -18,6 +19,8 @@ const char* const kAxisStateNames[] = {"idle", "moving", "homing", "spinning",
                                        "held", "fault",  "unhomed"};
 const char* const kMoveEasingNames[] = {"L", "I", "O", "IO", "B"};
 const char* const kArgTypeNames[] = {"int", "bool", "enum", "rgb", "str"};
+const char* const kTelemTypeNames[] = {"int", "dec", "bool", "str"};
+const char* const kParamTypeNames[] = {"int", "bool", "enum", "str"};
 const char* const kErrorReasonNames[] = {"unknown", "syntax",   "index",   "range",     "managed",
                                          "readonly", "storage", "stopped", "interlock"};
 
@@ -128,6 +131,26 @@ const char* argTypeName(ArgType type) {
 ArgType argTypeFromName(Span name) {
   ArgType type = ArgType::kUnknown;
   lookup(kArgTypeNames, name, type);
+  return type;
+}
+
+const char* telemTypeName(TelemType type) {
+  return nameAt(kTelemTypeNames, static_cast<uint8_t>(type));
+}
+
+TelemType telemTypeFromName(Span name) {
+  TelemType type = TelemType::kUnknown;
+  lookup(kTelemTypeNames, name, type);
+  return type;
+}
+
+const char* paramTypeName(ParamType type) {
+  return nameAt(kParamTypeNames, static_cast<uint8_t>(type));
+}
+
+ParamType paramTypeFromName(Span name) {
+  ParamType type = ParamType::kUnknown;
+  lookup(kParamTypeNames, name, type);
   return type;
 }
 

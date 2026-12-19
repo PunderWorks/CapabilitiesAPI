@@ -41,12 +41,15 @@ constexpr uint8_t kMaxPrefixes = 16;
 constexpr uint8_t kMaxKeyLength = 16;
 constexpr uint8_t kMaxArgDefaultLength = 24;
 constexpr uint8_t kMaxArgDetailLength = 48;
+constexpr uint8_t kMaxTelemUnitLength = 8;
+constexpr uint8_t kMaxTelemValueLength = 24;
+constexpr uint8_t kMaxParamValueLength = 16;
 constexpr uint8_t kMaxIndex = 254;
 // The index of a request that names every item (`*`).
 constexpr uint8_t kAllItems = 255;
 
 // The capability field of a line. kCaps is the roll call and discovery.
-enum class Capability : uint8_t { kCaps, kServo, kCmd, kSys, kLight, kAxis, kOther };
+enum class Capability : uint8_t { kCaps, kServo, kCmd, kSys, kLight, kAxis, kTelem, kParam, kOther };
 
 // Bits for the capabilities a board answers requests for.
 constexpr uint8_t kServoCapability = 1 << 0;
@@ -54,6 +57,8 @@ constexpr uint8_t kCmdCapability = 1 << 1;
 constexpr uint8_t kSysCapability = 1 << 2;
 constexpr uint8_t kLightCapability = 1 << 3;
 constexpr uint8_t kAxisCapability = 1 << 4;
+constexpr uint8_t kTelemCapability = 1 << 5;
+constexpr uint8_t kParamCapability = 1 << 6;
 
 enum class Verb : uint8_t {
   kWho,
@@ -74,7 +79,9 @@ enum class Verb : uint8_t {
   kColor,
   kMode,
   kRel,
-  kVel
+  kVel,
+  kPoll,
+  kOpts
 };
 
 enum class ReplyKind : uint8_t {
@@ -89,6 +96,8 @@ enum class ReplyKind : uint8_t {
   kPrefix,
   kArg,
   kMode,
+  kVal,
+  kOpt,
 };
 
 enum class ServoField : uint8_t { kClosed, kOpen, kSpeed, kAccel, kLabel, kGroup };
@@ -118,6 +127,12 @@ enum class MoveEasing : uint8_t { kLinear, kEaseIn, kEaseOut, kEaseInOut, kBounc
 
 // Parameter type for CMD,ARG. kUnknown is a type this library doesn't know.
 enum class ArgType : uint8_t { kInt, kBool, kEnum, kRgb, kStr, kUnknown };
+
+// Value type hint for TELEM,REC. kUnknown is a type this library doesn't know.
+enum class TelemType : uint8_t { kInt, kDec, kBool, kStr, kUnknown };
+
+// Parameter type for PARAM,REC. kUnknown is a type this library doesn't know.
+enum class ParamType : uint8_t { kInt, kBool, kEnum, kStr, kUnknown };
 
 // kOther is a reason this library doesn't know, read from a newer board.
 enum class ErrorReason : uint8_t {
@@ -164,6 +179,12 @@ bool moveEasingFromName(Span name, MoveEasing& easing);
 
 const char* argTypeName(ArgType type);
 ArgType argTypeFromName(Span name);  // kUnknown when unknown
+
+const char* telemTypeName(TelemType type);
+TelemType telemTypeFromName(Span name);  // kUnknown when unknown
+
+const char* paramTypeName(ParamType type);
+ParamType paramTypeFromName(Span name);  // kUnknown when unknown
 
 const char* errorReasonName(ErrorReason reason);
 ErrorReason errorReasonFromName(Span name);  // kOther when unknown

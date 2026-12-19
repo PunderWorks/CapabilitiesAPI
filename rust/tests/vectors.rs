@@ -4,9 +4,9 @@
 
 use capabilities::{
     ArgType, AxisState, AxisUnit, CapabilitySet, Index, LightModeTarget, LightState, MAX_REPLY_LENGTH,
-    MAX_REQUEST_LENGTH, MoveEasing, MoveTarget, ParsedRequest, Reply, ReplyBody, Request, RequestBody,
-    RequestError, ServoSetting, ServoState, check_checksum, format_reply, format_request, parse_reply,
-    parse_request, write_checksum,
+    MAX_REQUEST_LENGTH, MoveEasing, MoveTarget, ParamType, ParsedRequest, Reply, ReplyBody, Request,
+    RequestBody, RequestError, ServoSetting, ServoState, TelemType, check_checksum, format_reply,
+    format_request, parse_reply, parse_request, write_checksum,
 };
 use serde_json::Value;
 
@@ -17,6 +17,8 @@ const CAPABILITIES: CapabilitySet = CapabilitySet {
     sys: true,
     light: true,
     axis: true,
+    telem: true,
+    param: true,
 };
 
 /// The `key=value;...` form, sorted, that the C++ test compares too: a nested
@@ -133,6 +135,7 @@ fn render_request(request: &Request) -> String {
             items.nullable("speed", speed);
         }
         RequestBody::AxisVel { speed, .. } => items.raw("speed", speed),
+        RequestBody::ParamSet { value, .. } => items.raw("value", value),
         _ => {}
     }
     items.render()
@@ -170,6 +173,44 @@ fn render_axis(items: &mut Items, axis: &capabilities::AxisRecord) {
     items.raw("label", axis.label);
 }
 
+fn render_telem(items: &mut Items, telem: &capabilities::TelemRecord) {
+    items.raw("n", telem.index);
+    items.raw("group", telem.group);
+    items.raw("key", telem.key);
+    items.raw("type", telem.telem_type.name().unwrap_or("unknown"));
+    items.raw("unit", telem.unit);
+    items.raw("flags", telem.flags);
+    items.raw("value", telem.value);
+    items.raw("label", telem.label);
+}
+
+fn render_param(items: &mut Items, param: &capabilities::ParamRecord) {
+    items.raw("n", param.index);
+    items.raw("group", param.group);
+    items.raw("key", param.key);
+    items.raw("type", param.param_type.name().unwrap_or("unknown"));
+    items.raw("flags", param.flags);
+    items.nullable("min", param.min);
+    items.nullable("max", param.max);
+    items.raw("opt_count", param.opt_count);
+    items.raw("value", param.value);
+    items.raw("label", param.label);
+}
+
+fn render_servo(items: &mut Items, servo: &capabilities::ServoRecord) {
+    items.raw("n", servo.index);
+    items.raw("channel", servo.channel);
+    items.raw("group", servo.group);
+    items.raw("legacy_mask", servo.legacy_mask);
+    items.raw("flags", servo.flags);
+    items.raw("closed_us", servo.closed_us);
+    items.raw("open_us", servo.open_us);
+    items.raw("speed_ms", servo.speed_ms);
+    items.nullable("accel", servo.accel);
+    items.raw("state", servo.state.name().unwrap_or("unknown"));
+    items.raw("label", servo.label);
+}
+
 fn render_reply(reply: &Reply) -> String {
     let mut items = Items::default();
     items.raw("board", reply.board);
@@ -205,19 +246,7 @@ fn render_reply(reply: &Reply) -> String {
             items.raw("version", entry.version);
             items.nullable("count", entry.count);
         }
-        ReplyBody::Servo(servo) => {
-            items.raw("n", servo.index);
-            items.raw("channel", servo.channel);
-            items.raw("group", servo.group);
-            items.raw("legacy_mask", servo.legacy_mask);
-            items.raw("flags", servo.flags);
-            items.raw("closed_us", servo.closed_us);
-            items.raw("open_us", servo.open_us);
-            items.raw("speed_ms", servo.speed_ms);
-            items.nullable("accel", servo.accel);
-            items.raw("state", servo.state.name().unwrap_or("unknown"));
-            items.raw("label", servo.label);
-        }
+        ReplyBody::Servo(servo) => render_servo(&mut items, &servo),
         ReplyBody::Command(command) => {
             items.raw("n", command.index);
             items.nullable("duration_ms", command.duration_ms);
@@ -258,6 +287,18 @@ fn render_reply(reply: &Reply) -> String {
         }
         ReplyBody::Light(light) => render_light(&mut items, &light),
         ReplyBody::Axis(axis) => render_axis(&mut items, &axis),
+        ReplyBody::Telem(telem) => render_telem(&mut items, &telem),
+        ReplyBody::TelemVal(val) => {
+            items.raw("n", val.index);
+            items.raw("flags", val.flags);
+            items.raw("value", val.value);
+        }
+        ReplyBody::Param(param) => render_param(&mut items, &param),
+        ReplyBody::ParamOpt(opt) => {
+            items.raw("n", opt.param_index);
+            items.raw("o", opt.option_index);
+            items.raw("value", opt.value);
+        }
         ReplyBody::LightMode(mode) => {
             items.raw("n", mode.zone_index);
             items.raw("m", mode.mode_index);
@@ -368,6 +409,8 @@ fn replies() {
                 || matches!(reply.body, ReplyBody::CommandArg(arg) if arg.arg_type == ArgType::Unknown)
                 || matches!(reply.body, ReplyBody::Light(light) if light.state == LightState::Unknown)
                 || matches!(reply.body, ReplyBody::Axis(axis) if axis.unit == AxisUnit::Unknown || axis.state == AxisState::Unknown)
+                || matches!(reply.body, ReplyBody::Telem(telem) if telem.telem_type == TelemType::Unknown)
+                || matches!(reply.body, ReplyBody::Param(param) if param.param_type == ParamType::Unknown)
             {
                 let mut buffer = [0u8; MAX_REPLY_LENGTH];
                 assert_eq!(format_reply(&reply, &mut buffer), None, "{where_}");
