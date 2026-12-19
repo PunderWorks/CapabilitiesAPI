@@ -10,8 +10,8 @@ use crate::protocol::{
     PROTOCOL_VERSION,
 };
 use crate::reply::{
-    BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, LightModeRecord, LightRecord, Reply,
-    ReplyBody, ServoRecord, format_reply,
+    AxisRecord, BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, LightModeRecord, LightRecord,
+    Reply, ReplyBody, ServoRecord, format_reply,
 };
 use crate::request::{
     Index, LightModeTarget, MoveTarget, ParsedRequest, Request, RequestBody, ServoSetting, parse_request,
@@ -373,6 +373,92 @@ impl<T: LightHandler + ?Sized> LightHandler for &mut T {
     }
 }
 
+/// Non-servo actuators (`AXIS` v1): encoder-tracked motors, lifters, rotary axes.
+pub trait AxisHandler {
+    /// How many axes there are.
+    fn axis_count(&self) -> u8;
+    /// Axis `index` (always below [`axis_count`](Self::axis_count)). The board
+    /// fills in the record's `index` itself.
+    fn axis_record(&self, index: u8) -> AxisRecord<'_>;
+    /// `AXIS,MOVE`: moves axis `index` to signed absolute `target`.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn move_axis(&mut self, _index: u8, _target: i32, _speed: Option<u8>) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `AXIS,REL`: moves axis `index` by signed relative `delta`.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn move_axis_rel(&mut self, _index: u8, _delta: i32, _speed: Option<u8>) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `AXIS,VEL`: sets continuous velocity (`-100..=100`) on axis `index`.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn set_axis_velocity(&mut self, _index: u8, _speed: i8) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `AXIS,HOME`: homes axis `index` or all homeable non-managed axes.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn home_axis(&mut self, _index: Index) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `AXIS,STOP`: stops axis `index` or all axes.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn stop_axis(&mut self, _index: Index) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+}
+
+/// A board with no `AXIS` handler. It can't be built.
+#[derive(Debug)]
+pub enum NoAxes {}
+
+impl AxisHandler for NoAxes {
+    fn axis_count(&self) -> u8 {
+        match *self {}
+    }
+    fn axis_record(&self, _: u8) -> AxisRecord<'_> {
+        match *self {}
+    }
+}
+
+impl<T: AxisHandler + ?Sized> AxisHandler for &mut T {
+    fn axis_count(&self) -> u8 {
+        (**self).axis_count()
+    }
+    fn axis_record(&self, index: u8) -> AxisRecord<'_> {
+        (**self).axis_record(index)
+    }
+    fn move_axis(&mut self, index: u8, target: i32, speed: Option<u8>) -> Result<(), ErrorReason> {
+        (**self).move_axis(index, target, speed)
+    }
+    fn move_axis_rel(&mut self, index: u8, delta: i32, speed: Option<u8>) -> Result<(), ErrorReason> {
+        (**self).move_axis_rel(index, delta, speed)
+    }
+    fn set_axis_velocity(&mut self, index: u8, speed: i8) -> Result<(), ErrorReason> {
+        (**self).set_axis_velocity(index, speed)
+    }
+    fn home_axis(&mut self, index: Index) -> Result<(), ErrorReason> {
+        (**self).home_axis(index)
+    }
+    fn stop_axis(&mut self, index: Index) -> Result<(), ErrorReason> {
+        (**self).stop_axis(index)
+    }
+}
+
 /// Capabilities that are only flags (`docs/model.md`, "Capabilities").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlagCapabilities {
@@ -420,12 +506,13 @@ pub struct Answer {
 
 /// Answers CAPI requests for one board.
 #[derive(Debug)]
-pub struct Board<'d, S = NoServos, C = NoCommands, Y = NoSystem, L = NoLights> {
+pub struct Board<'d, S = NoServos, C = NoCommands, Y = NoSystem, L = NoLights, A = NoAxes> {
     description: BoardDescription<'d>,
     servos: Option<S>,
     commands: Option<C>,
     system: Option<Y>,
     lights: Option<L>,
+    axes: Option<A>,
     prefix_flags: &'d [&'d str],
     config_rev: u16,
     dirty: bool,
@@ -434,7 +521,7 @@ pub struct Board<'d, S = NoServos, C = NoCommands, Y = NoSystem, L = NoLights> {
 }
 
 impl<'d> Board<'d> {
-    /// A board with no servos, commands, system, or light handler.
+    /// A board with no servos, commands, system, light, or axis handler.
     /// `config_rev` is where `config_rev` starts: the value kept in storage,
     /// or a random one when the board can't keep it (`docs/model.md`).
     #[must_use]
@@ -445,6 +532,7 @@ impl<'d> Board<'d> {
             commands: None,
             system: None,
             lights: None,
+            axes: None,
             prefix_flags: &[],
             config_rev,
             dirty: false,
@@ -454,15 +542,18 @@ impl<'d> Board<'d> {
     }
 }
 
-impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> Board<'d, S, C, Y, L> {
+impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, A: AxisHandler>
+    Board<'d, S, C, Y, L, A>
+{
     /// The same board, with servos: SERVO is reported and answered.
-    pub fn with_servos<T: ServoHandler>(self, servos: T) -> Board<'d, T, C, Y, L> {
+    pub fn with_servos<T: ServoHandler>(self, servos: T) -> Board<'d, T, C, Y, L, A> {
         Board {
             description: self.description,
             servos: Some(servos),
             commands: self.commands,
             system: self.system,
             lights: self.lights,
+            axes: self.axes,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -472,13 +563,14 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> 
     }
 
     /// The same board, with commands: CMD is reported and answered.
-    pub fn with_commands<T: CommandHandler>(self, commands: T) -> Board<'d, S, T, Y, L> {
+    pub fn with_commands<T: CommandHandler>(self, commands: T) -> Board<'d, S, T, Y, L, A> {
         Board {
             description: self.description,
             servos: self.servos,
             commands: Some(commands),
             system: self.system,
             lights: self.lights,
+            axes: self.axes,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -488,13 +580,14 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> 
     }
 
     /// The same board, with a `SYS` v1 handler.
-    pub fn with_system<T: SystemHandler>(self, system: T) -> Board<'d, S, C, T, L> {
+    pub fn with_system<T: SystemHandler>(self, system: T) -> Board<'d, S, C, T, L, A> {
         Board {
             description: self.description,
             servos: self.servos,
             commands: self.commands,
             system: Some(system),
             lights: self.lights,
+            axes: self.axes,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -504,19 +597,47 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> 
     }
 
     /// The same board, with a `LIGHT` v1 handler.
-    pub fn with_lights<T: LightHandler>(self, lights: T) -> Board<'d, S, C, Y, T> {
+    pub fn with_lights<T: LightHandler>(self, lights: T) -> Board<'d, S, C, Y, T, A> {
         Board {
             description: self.description,
             servos: self.servos,
             commands: self.commands,
             system: self.system,
             lights: Some(lights),
+            axes: self.axes,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
             last_nonce: self.last_nonce,
             last_nonce_length: self.last_nonce_length,
         }
+    }
+
+    /// The same board, with an `AXIS` v1 handler.
+    pub fn with_axes<T: AxisHandler>(self, axes: T) -> Board<'d, S, C, Y, L, T> {
+        Board {
+            description: self.description,
+            servos: self.servos,
+            commands: self.commands,
+            system: self.system,
+            lights: self.lights,
+            axes: Some(axes),
+            prefix_flags: self.prefix_flags,
+            config_rev: self.config_rev,
+            dirty: self.dirty,
+            last_nonce: self.last_nonce,
+            last_nonce_length: self.last_nonce_length,
+        }
+    }
+
+    /// The axis handler, if the board has one.
+    pub fn axes(&self) -> Option<&A> {
+        self.axes.as_ref()
+    }
+
+    /// The axis handler, if the board has one, to inspect or update.
+    pub fn axes_mut(&mut self) -> Option<&mut A> {
+        self.axes.as_mut()
     }
 
     /// The light handler, if the board has one.
@@ -599,6 +720,7 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> 
             cmd: self.commands.is_some(),
             sys: self.system.is_some(),
             light: self.lights.is_some(),
+            axis: self.axes.is_some(),
         }
     }
 
@@ -634,6 +756,9 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> 
             RequestBody::List { index } if request.capability == Capability::Light => {
                 self.list_lights(&request, index, line_index, out)
             }
+            RequestBody::List { index } if request.capability == Capability::Axis => {
+                self.list_axes(&request, index, line_index, out)
+            }
             RequestBody::List { index } => self.list_commands(&request, index, line_index, out),
             RequestBody::Modes { index } => self.list_light_modes(&request, index, line_index, out),
             // A write has a one-line reply, and is carried out only at line
@@ -641,6 +766,7 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> 
             _ if line_index != 0 => Answer::default(),
             _ if request.capability == Capability::Sys => self.system_write(&request, out),
             _ if request.capability == Capability::Light => self.light_write(&request, out),
+            _ if request.capability == Capability::Axis => self.axis_write(&request, out),
             _ => self.servo_write(&request, out),
         }
     }
@@ -746,6 +872,11 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> 
                 self.lights
                     .as_ref()
                     .map(|lights| entry(Capability::Light.name(), Some(lights.light_count()))),
+            )
+            .chain(
+                self.axes
+                    .as_ref()
+                    .map(|axes| entry(Capability::Axis.name(), Some(axes.axis_count()))),
             )
             .chain(flags.ota.then(|| entry("OTA", None)))
             .chain(flags.can_firmware.then(|| entry("CANFW", None)))
@@ -991,6 +1122,103 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> 
         }
     }
 
+    fn list_axes(&self, request: &Request, index: Option<u8>, line_index: u8, out: &mut [u8]) -> Answer {
+        let Some(axes) = self.axes.as_ref() else {
+            return Answer::default();
+        };
+        let (first, records) = match index {
+            Some(index) if index >= axes.axis_count() => {
+                return if line_index == 0 {
+                    self.error(request, ErrorReason::Index, out)
+                } else {
+                    Answer::default()
+                };
+            }
+            Some(index) => (index, 1),
+            None => (0, axes.axis_count()),
+        };
+        let capability = request.capability.name();
+        if line_index < records {
+            let index = first + line_index;
+            let record = AxisRecord {
+                index,
+                ..axes.axis_record(index)
+            };
+            return self.write(capability, ReplyBody::Axis(record), true, out);
+        }
+        if line_index == records {
+            return self.write(capability, ReplyBody::End, false, out);
+        }
+        Answer::default()
+    }
+
+    fn axis_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
+        let Some(axes) = self.axes.as_mut() else {
+            return Answer::default();
+        };
+        if let Some(Index::Item(index)) = request.body.index()
+            && index >= axes.axis_count()
+        {
+            return self.error(request, ErrorReason::Index, out);
+        }
+        let result = match request.body {
+            RequestBody::AxisStop { index } => axes.stop_axis(index),
+            RequestBody::AxisHome { index: Index::All } => axes.home_axis(Index::All),
+            RequestBody::AxisMove { index, target, speed } => {
+                let rec = axes.axis_record(index);
+                if rec.flags.contains('M') {
+                    Err(ErrorReason::Managed)
+                } else if target < rec.min || target > rec.max {
+                    Err(ErrorReason::Range)
+                } else {
+                    axes.move_axis(index, target, speed)
+                }
+            }
+            RequestBody::AxisRel { index, delta, speed } => {
+                let rec = axes.axis_record(index);
+                if rec.flags.contains('M') {
+                    Err(ErrorReason::Managed)
+                } else if !rec.flags.contains('R') {
+                    Err(ErrorReason::Unknown)
+                } else {
+                    axes.move_axis_rel(index, delta, speed)
+                }
+            }
+            RequestBody::AxisVel { index, speed } => {
+                let rec = axes.axis_record(index);
+                if rec.flags.contains('M') {
+                    Err(ErrorReason::Managed)
+                } else if !rec.flags.contains('V') {
+                    Err(ErrorReason::Unknown)
+                } else {
+                    axes.set_axis_velocity(index, speed)
+                }
+            }
+            RequestBody::AxisHome {
+                index: Index::Item(index),
+            } => {
+                let rec = axes.axis_record(index);
+                if rec.flags.contains('M') {
+                    Err(ErrorReason::Managed)
+                } else if !rec.flags.contains('H') {
+                    Err(ErrorReason::Unknown)
+                } else {
+                    axes.home_axis(Index::Item(index))
+                }
+            }
+            _ => Err(ErrorReason::Unknown),
+        };
+        if let Err(reason) = result {
+            self.error(request, reason, out)
+        } else {
+            let body = ReplyBody::Ok {
+                verb: request.body.verb().name(),
+                index: echoed(request.body.index()),
+            };
+            self.write(request.capability.name(), body, false, out)
+        }
+    }
+
     fn servo_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
         let Some(servos) = self.servos.as_mut() else {
             return Answer::default();
@@ -1063,7 +1291,12 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> 
             | RequestBody::Power { .. }
             | RequestBody::Bright { .. }
             | RequestBody::Color { .. }
-            | RequestBody::Mode { .. } => {
+            | RequestBody::Mode { .. }
+            | RequestBody::AxisMove { .. }
+            | RequestBody::AxisRel { .. }
+            | RequestBody::AxisVel { .. }
+            | RequestBody::AxisHome { .. }
+            | RequestBody::AxisStop { .. } => {
                 unreachable!("answered before writes")
             }
         };

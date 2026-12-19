@@ -18,7 +18,7 @@ namespace {
 
 const char kBoardId[] = "BOARDA";
 const uint8_t kCapabilities =
-    kServoCapability | kCmdCapability | kSysCapability | kLightCapability;
+    kServoCapability | kCmdCapability | kSysCapability | kLightCapability | kAxisCapability;
 
 // Builds the canonical `key=value;...` form vector_header.py writes.
 class Items {
@@ -123,7 +123,10 @@ void renderRequest(const Request& r, Items& items) {
   if (r.verb == Verb::kMoves) {
     items.number("mask", r.mask);
   }
-  if (r.verb == Verb::kMove || r.verb == Verb::kMoves) {
+  if (r.capability == Capability::kAxis && r.verb == Verb::kMove) {
+    items.signedNullable("target", true, r.target);
+    items.nullable("speed", r.hasSpeed, r.speed);
+  } else if (r.verb == Verb::kMove || r.verb == Verb::kMoves) {
     items.number(r.unit == MoveUnit::kPercent ? "target.percent" : "target.us", r.value);
     items.nullable("ms", r.hasMs, r.ms);
     if (r.easing != MoveEasing::kLinear) items.raw("easing", moveEasingName(r.easing));
@@ -137,6 +140,13 @@ void renderRequest(const Request& r, Items& items) {
     } else {
       items.number("mode", r.value);
     }
+  }
+  if (r.verb == Verb::kRel) {
+    items.signedNullable("delta", true, r.target);
+    items.nullable("speed", r.hasSpeed, r.speed);
+  }
+  if (r.verb == Verb::kVel) {
+    items.signedNullable("speed", true, r.target);
   }
 }
 
@@ -203,6 +213,17 @@ void renderReply(const Reply& r, Items& items) {
         items.nullable("mode", l.hasMode, l.mode);
         items.number("mode_count", l.modeCount);
         items.text("label", l.label);
+      } else if (r.capability == Capability::kAxis) {
+        const AxisRecord& a = r.axis;
+        items.number("n", a.index);
+        items.text("group", a.group);
+        items.text("flags", a.flags);
+        items.raw("unit", a.unit == AxisUnit::kUnknown ? "unknown" : axisUnitName(a.unit));
+        items.signedNullable("min", true, a.min);
+        items.signedNullable("max", true, a.max);
+        items.signedNullable("pos", a.hasPos, a.pos);
+        items.raw("state", a.state == AxisState::kUnknown ? "unknown" : axisStateName(a.state));
+        items.text("label", a.label);
       } else {
         const CommandRecord& c = r.command;
         items.number("n", c.index);
@@ -339,7 +360,11 @@ void test_replies(void) {
       bool unknownLightState = reply.kind == ReplyKind::kRecord &&
                                reply.capability == Capability::kLight &&
                                reply.light.state == LightState::kUnknown;
-      if (!unknownState && !unknownArgType && !unknownLightState) {
+      bool unknownAxis = reply.kind == ReplyKind::kRecord &&
+                         reply.capability == Capability::kAxis &&
+                         (reply.axis.unit == AxisUnit::kUnknown ||
+                          reply.axis.state == AxisState::kUnknown);
+      if (!unknownState && !unknownArgType && !unknownLightState && !unknownAxis) {
         char formatted[kReplyBufferSize];
         TEST_ASSERT_NOT_EQUAL_MESSAGE(0, formatReply(reply, formatted, sizeof(formatted)), where);
         // Formatting then parsing again reads the same.

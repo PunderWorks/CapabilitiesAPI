@@ -6,7 +6,7 @@ use crate::protocol::{
 };
 use crate::text::{
     FieldReader, NumberError, is_printable, is_valid_board_id, is_valid_group, is_valid_label,
-    is_valid_nonce, parse_decimal, parse_hex, parse_rgb,
+    is_valid_nonce, parse_decimal, parse_hex, parse_rgb, parse_signed_decimal,
 };
 use crate::writer::LineWriter;
 
@@ -166,6 +166,41 @@ pub enum RequestBody<'a> {
         /// Mode index or random.
         mode: LightModeTarget,
     },
+    /// `AXIS,MOVE`: move an axis to a signed absolute target.
+    AxisMove {
+        /// The axis.
+        index: u8,
+        /// Signed target position.
+        target: i32,
+        /// Optional speed (`0..=100`).
+        speed: Option<u8>,
+    },
+    /// `AXIS,REL`: move an axis by a signed relative delta.
+    AxisRel {
+        /// The axis.
+        index: u8,
+        /// Signed relative delta.
+        delta: i32,
+        /// Optional speed (`0..=100`).
+        speed: Option<u8>,
+    },
+    /// `AXIS,VEL`: set continuous velocity on an axis.
+    AxisVel {
+        /// The axis.
+        index: u8,
+        /// Signed velocity (`-100..=100`).
+        speed: i8,
+    },
+    /// `AXIS,HOME`: home one or all axes.
+    AxisHome {
+        /// The axis, or all homeable non-managed axes.
+        index: Index,
+    },
+    /// `AXIS,STOP`: stop one or all axes.
+    AxisStop {
+        /// The axis, or all of them.
+        index: Index,
+    },
 }
 
 impl RequestBody<'_> {
@@ -179,17 +214,19 @@ impl RequestBody<'_> {
             RequestBody::Set { .. } => Verb::Set,
             RequestBody::Save => Verb::Save,
             RequestBody::Reset { .. } | RequestBody::SysReset => Verb::Reset,
-            RequestBody::Move { .. } => Verb::Move,
+            RequestBody::Move { .. } | RequestBody::AxisMove { .. } => Verb::Move,
             RequestBody::Moves { .. } => Verb::Moves,
-            RequestBody::Home => Verb::Home,
+            RequestBody::Home | RequestBody::AxisHome { .. } => Verb::Home,
             RequestBody::Relax { .. } => Verb::Relax,
-            RequestBody::Stop => Verb::Stop,
+            RequestBody::Stop | RequestBody::AxisStop { .. } => Verb::Stop,
             RequestBody::Reboot => Verb::Reboot,
             RequestBody::Modes { .. } => Verb::Modes,
             RequestBody::Power { .. } => Verb::Power,
             RequestBody::Bright { .. } => Verb::Bright,
             RequestBody::Color { .. } => Verb::Color,
             RequestBody::Mode { .. } => Verb::Mode,
+            RequestBody::AxisRel { .. } => Verb::Rel,
+            RequestBody::AxisVel { .. } => Verb::Vel,
         }
     }
 
@@ -201,12 +238,17 @@ impl RequestBody<'_> {
             | RequestBody::Set { index, .. }
             | RequestBody::Move { index, .. }
             | RequestBody::Modes { index }
-            | RequestBody::Mode { index, .. } => Some(Index::Item(index)),
+            | RequestBody::Mode { index, .. }
+            | RequestBody::AxisMove { index, .. }
+            | RequestBody::AxisRel { index, .. }
+            | RequestBody::AxisVel { index, .. } => Some(Index::Item(index)),
             RequestBody::Reset { index }
             | RequestBody::Relax { index }
             | RequestBody::Power { index, .. }
             | RequestBody::Bright { index, .. }
-            | RequestBody::Color { index, .. } => Some(index),
+            | RequestBody::Color { index, .. }
+            | RequestBody::AxisHome { index }
+            | RequestBody::AxisStop { index } => Some(index),
             _ => None,
         }
     }
@@ -474,6 +516,52 @@ fn read_sys<'a>(verb: Verb) -> Result<RequestBody<'a>, ErrorReason> {
     }
 }
 
+fn read_signed(text: Option<&str>, min: i32, max: i32) -> Result<i32, ErrorReason> {
+    parse_signed_decimal(text.ok_or(ErrorReason::Syntax)?, min, max).map_err(number_reason)
+}
+
+fn read_optional_speed(fields: &mut FieldReader<'_>) -> Result<Option<u8>, ErrorReason> {
+    match fields.next() {
+        None | Some("") => Ok(None),
+        text => Ok(Some(narrow(read_number(text, 100)?))),
+    }
+}
+
+fn read_axis<'a>(
+    verb: Verb,
+    fields: &mut FieldReader<'a>,
+    seen: &mut Option<u8>,
+) -> Result<RequestBody<'a>, ErrorReason> {
+    match verb {
+        Verb::List => read_list(fields, seen),
+        Verb::Move => {
+            let index = read_item(fields.next(), seen)?;
+            let target = read_signed(fields.next(), i32::MIN, i32::MAX)?;
+            let speed = read_optional_speed(fields)?;
+            Ok(RequestBody::AxisMove { index, target, speed })
+        }
+        Verb::Rel => {
+            let index = read_item(fields.next(), seen)?;
+            let delta = read_signed(fields.next(), i32::MIN, i32::MAX)?;
+            let speed = read_optional_speed(fields)?;
+            Ok(RequestBody::AxisRel { index, delta, speed })
+        }
+        Verb::Vel => {
+            let index = read_item(fields.next(), seen)?;
+            let speed =
+                i8::try_from(read_signed(fields.next(), -100, 100)?).map_err(|_| ErrorReason::Range)?;
+            Ok(RequestBody::AxisVel { index, speed })
+        }
+        Verb::Home => Ok(RequestBody::AxisHome {
+            index: read_index(fields.next(), seen)?,
+        }),
+        Verb::Stop => Ok(RequestBody::AxisStop {
+            index: read_index(fields.next(), seen)?,
+        }),
+        _ => Err(ErrorReason::Unknown),
+    }
+}
+
 /// Reads one request line, without its terminator, as the board `board_id`
 /// that answers requests for `capabilities`.
 #[must_use]
@@ -549,6 +637,7 @@ pub fn parse_request<'a>(line: &'a [u8], board_id: &str, capabilities: Capabilit
         _ if verb_name.is_empty() => Err(ErrorReason::Syntax),
         Some(verb) if capability == Capability::Servo => read_servo(verb, &mut fields, &mut error.index),
         Some(verb) if capability == Capability::Light => read_light(verb, &mut fields, &mut error.index),
+        Some(verb) if capability == Capability::Axis => read_axis(verb, &mut fields, &mut error.index),
         Some(verb) if capability == Capability::Sys => read_sys(verb),
         Some(Verb::List) => read_list(&mut fields, &mut error.index),
         _ => Err(ErrorReason::Unknown),
@@ -614,7 +703,51 @@ fn format_body(line: &mut LineWriter, capability: Capability, body: RequestBody)
             (capability == Capability::Light).then_some(())?;
             format_light(line, body)
         }
+        RequestBody::AxisMove { .. }
+        | RequestBody::AxisRel { .. }
+        | RequestBody::AxisVel { .. }
+        | RequestBody::AxisHome { .. }
+        | RequestBody::AxisStop { .. } => {
+            (capability == Capability::Axis).then_some(())?;
+            format_axis(line, body)
+        }
         _ => Some(()),
+    }
+}
+
+fn format_axis(line: &mut LineWriter, body: RequestBody) -> Option<()> {
+    match body {
+        RequestBody::AxisMove { index, target, speed } => {
+            write_item(line, index)?;
+            line.signed_number(target);
+            if let Some(speed) = speed {
+                (speed <= 100).then_some(())?;
+                line.number(u32::from(speed));
+            }
+            Some(())
+        }
+        RequestBody::AxisRel { index, delta, speed } => {
+            write_item(line, index)?;
+            line.signed_number(delta);
+            if let Some(speed) = speed {
+                (speed <= 100).then_some(())?;
+                line.number(u32::from(speed));
+            }
+            Some(())
+        }
+        RequestBody::AxisVel { index, speed } if (-100..=100).contains(&speed) => {
+            write_item(line, index)?;
+            line.signed_number(i32::from(speed));
+            Some(())
+        }
+        RequestBody::AxisHome { index } | RequestBody::AxisStop { index } => {
+            match index {
+                Index::All => line.field("*"),
+                Index::Item(index) => write_item(line, index)?,
+            }
+            Some(())
+        }
+        _ => None,
     }
 }
 
@@ -717,6 +850,19 @@ pub fn format_request(request: &Request, buffer: &mut [u8]) -> Option<usize> {
     {
         return None;
     }
+    if request.capability == Capability::Axis
+        && !matches!(
+            body,
+            RequestBody::List { .. }
+                | RequestBody::AxisMove { .. }
+                | RequestBody::AxisRel { .. }
+                | RequestBody::AxisVel { .. }
+                | RequestBody::AxisHome { .. }
+                | RequestBody::AxisStop { .. }
+        )
+    {
+        return None;
+    }
     line.field(request.capability.name());
     line.field(body.verb().name());
     format_body(&mut line, request.capability, *body)?;
@@ -732,6 +878,7 @@ mod tests {
         cmd: true,
         sys: true,
         light: true,
+        axis: true,
     };
 
     fn format(request: &Request) -> Option<String> {

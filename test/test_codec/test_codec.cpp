@@ -195,6 +195,30 @@ void test_worst_case_lengths(void) {
   lightMode.lightMode.modeIndex = 254;
   lightMode.lightMode.label = repeat('M', kMaxLabelLength);
   TEST_ASSERT_EQUAL(58, formatReply(lightMode, line, sizeof(line)));
+
+  Request axisMove = Request();
+  axisMove.board = S("BOARDA");
+  axisMove.capability = Capability::kAxis;
+  axisMove.verb = Verb::kMove;
+  axisMove.hasIndex = true;
+  axisMove.index = 254;
+  axisMove.target = static_cast<int32_t>(-2147483647L - 1L);
+  axisMove.hasSpeed = true;
+  axisMove.speed = 100;
+  TEST_ASSERT_EQUAL(44, formatRequest(axisMove, line, sizeof(line)));
+
+  Reply axis = baseReply(Capability::kAxis, ReplyKind::kRecord);
+  axis.axis.index = 254;
+  axis.axis.group = repeat('G', kMaxGroupLength);
+  axis.axis.flags = S("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  axis.axis.unit = AxisUnit::kSteps;
+  axis.axis.min = static_cast<int32_t>(-2147483647L - 1L);
+  axis.axis.max = static_cast<int32_t>(-2147483647L);
+  axis.axis.hasPos = true;
+  axis.axis.pos = static_cast<int32_t>(-2147483647L - 1L);
+  axis.axis.state = AxisState::kSpinning;
+  axis.axis.label = repeat('L', kMaxLabelLength);
+  TEST_ASSERT_EQUAL(159, formatReply(axis, line, sizeof(line)));
   // Too long, with a space, lowercase flag, or not on CAPS: not written.
   prefix.flags = S("i");
   TEST_ASSERT_EQUAL(0, formatReply(prefix, line, sizeof(line)));
@@ -393,6 +417,33 @@ void test_format_request_refusals(void) {
   light.index = 0;
   light.hasValue = false;
   TEST_ASSERT_EQUAL(0, formatRequest(light, line, sizeof(line)));  // missing mode
+
+  Request axis = Request();
+  axis.board = S("BOARDA");
+  axis.capability = Capability::kAxis;
+  axis.verb = Verb::kPower;
+  TEST_ASSERT_EQUAL(0, formatRequest(axis, line, sizeof(line)));  // invalid AXIS verb
+  axis.verb = Verb::kMove;
+  axis.hasIndex = true;
+  axis.index = 0;
+  axis.hasSpeed = true;
+  axis.speed = 101;
+  TEST_ASSERT_EQUAL(0, formatRequest(axis, line, sizeof(line)));  // speed > 100
+  axis.verb = Verb::kRel;
+  TEST_ASSERT_EQUAL(0, formatRequest(axis, line, sizeof(line)));  // speed > 100
+  axis.verb = Verb::kVel;
+  axis.target = 101;
+  TEST_ASSERT_EQUAL(0, formatRequest(axis, line, sizeof(line)));  // vel > 100
+  axis.target = -101;
+  TEST_ASSERT_EQUAL(0, formatRequest(axis, line, sizeof(line)));  // vel < -100
+  axis.verb = Verb::kHome;
+  axis.hasIndex = false;
+  TEST_ASSERT_EQUAL(0, formatRequest(axis, line, sizeof(line)));  // AXIS,HOME needs index or *
+  axis.hasIndex = true;
+  axis.index = kAllItems;
+  TEST_ASSERT_NOT_EQUAL(0, formatRequest(axis, line, sizeof(line)));
+  axis.verb = Verb::kStop;
+  TEST_ASSERT_NOT_EQUAL(0, formatRequest(axis, line, sizeof(line)));
 }
 
 bool parseLine(const char* body, Reply& reply) {
@@ -510,6 +561,18 @@ void test_format_reply_refusals(void) {
   Reply mode = baseReply(Capability::kLight, ReplyKind::kMode);
   mode.lightMode.label = S("");
   TEST_ASSERT_EQUAL(0, formatReply(mode, line, sizeof(line)));
+  Reply axis = baseReply(Capability::kAxis, ReplyKind::kRecord);
+  axis.axis.unit = AxisUnit::kUnknown;
+  axis.axis.state = AxisState::kIdle;
+  TEST_ASSERT_EQUAL(0, formatReply(axis, line, sizeof(line)));
+  axis.axis.unit = AxisUnit::kDegrees;
+  axis.axis.min = 10;
+  axis.axis.max = 0;
+  TEST_ASSERT_EQUAL(0, formatReply(axis, line, sizeof(line)));
+  axis.axis.min = 0;
+  axis.axis.max = 10;
+  axis.axis.state = AxisState::kUnknown;
+  TEST_ASSERT_EQUAL(0, formatReply(axis, line, sizeof(line)));
 
   Reply err = baseReply(Capability::kServo, ReplyKind::kError);
   err.verb = S("MOVE");

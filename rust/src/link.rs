@@ -16,7 +16,7 @@
 //! - [`BoardLink::path_lost`] clears the active path and drops any pending
 //!   `HERE` or in-flight reply on that path.
 
-use crate::board::{Board, CommandHandler, LightHandler, ServoHandler, SystemHandler};
+use crate::board::{AxisHandler, Board, CommandHandler, LightHandler, ServoHandler, SystemHandler};
 use crate::protocol::{Capability, MAX_HERE_LENGTH, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH, Verb};
 use crate::request::ParsedRequest;
 
@@ -118,9 +118,9 @@ impl BoardLink {
     /// Handles `line` if it starts with `CAPI,`. Returns `true` when the line
     /// was a CAPI frame (even if ignored or addressed to another board) so
     /// callers skip normal command dispatch.
-    pub fn handle<S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler>(
+    pub fn handle<S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, A: AxisHandler>(
         &mut self,
-        board: &mut Board<'_, S, C, Y, L>,
+        board: &mut Board<'_, S, C, Y, L, A>,
         sink: &mut impl BoardLinkSink,
         line: &[u8],
         origin: u8,
@@ -165,9 +165,9 @@ impl BoardLink {
     }
 
     /// Flushes any due roll-call `HERE` reply or paced multi-line reply lines.
-    pub fn poll<S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler>(
+    pub fn poll<S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler, A: AxisHandler>(
         &mut self,
-        board: &mut Board<'_, S, C, Y, L>,
+        board: &mut Board<'_, S, C, Y, L, A>,
         sink: &mut impl BoardLinkSink,
     ) {
         if self.here_length != 0

@@ -412,6 +412,173 @@ void test_lights(void) {
                            ask(board, "CAPI,BOARDA,LIGHT,MODE,0,0"));
 }
 
+class FakeAxes : public AxisHandler {
+ public:
+  int calls = 0;
+  int32_t lastTarget = 0;
+  int8_t lastVel = 0;
+  bool hasSpeed = false;
+  uint8_t speed = 0;
+  uint8_t lastIndex = 0;
+  Result nextResult = Result::success();
+
+  uint8_t axisCount() override { return 3; }
+  void axisRecord(uint8_t index, AxisRecord& r) override {
+    if (index == 0) {
+      r.group = Span::of("Head/Lift");
+      r.flags = Span::of("H");
+      r.unit = AxisUnit::kPercent;
+      r.min = 0;
+      r.max = 100;
+      r.hasPos = true;
+      r.pos = 25;
+      r.state = AxisState::kIdle;
+      r.label = Span::of("Lifter");
+    } else if (index == 1) {
+      r.group = Span::of("Head/Spin");
+      r.flags = Span::of("HRVW");
+      r.unit = AxisUnit::kDegrees;
+      r.min = 0;
+      r.max = 360;
+      r.hasPos = false;
+      r.state = AxisState::kUnhomed;
+      r.label = Span::of("Rotary");
+    } else {
+      r.group = Span::of("Head/Auto");
+      r.flags = Span::of("MHRV");
+      r.unit = AxisUnit::kSteps;
+      r.min = -100;
+      r.max = 100;
+      r.hasPos = true;
+      r.pos = 0;
+      r.state = AxisState::kHeld;
+      r.label = Span::of("Auto");
+    }
+  }
+  Result moveAxis(uint8_t index, int32_t target, bool hs, uint8_t s) override {
+    ++calls;
+    lastIndex = index;
+    lastTarget = target;
+    hasSpeed = hs;
+    speed = s;
+    return nextResult;
+  }
+  Result moveAxisRel(uint8_t index, int32_t delta, bool hs, uint8_t s) override {
+    ++calls;
+    lastIndex = index;
+    lastTarget = delta;
+    hasSpeed = hs;
+    speed = s;
+    return nextResult;
+  }
+  Result setAxisVelocity(uint8_t index, int8_t s) override {
+    ++calls;
+    lastIndex = index;
+    lastVel = s;
+    return nextResult;
+  }
+  Result homeAxis(uint8_t index) override {
+    ++calls;
+    lastIndex = index;
+    return nextResult;
+  }
+  Result stopAxis(uint8_t index) override {
+    ++calls;
+    lastIndex = index;
+    return nextResult;
+  }
+};
+
+void test_axes(void) {
+  FakeAxes axes;
+  Board board(description("", 0), nullptr, nullptr, 5);
+  board.setAxisHandler(&axes);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,5,0,Board A|"
+      "CAPI,BOARDA,CAPS,CAP,AXIS,1,3|CAPI,BOARDA,CAPS,END",
+      ask(board, "CAPI,BOARDA,CAPS?"));
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,AXIS,REC,0,Head/Lift,H,pct,0,100,25,idle,Lifter|"
+      "CAPI,BOARDA,AXIS,REC,1,Head/Spin,HRVW,deg,0,360,,unhomed,Rotary|"
+      "CAPI,BOARDA,AXIS,REC,2,Head/Auto,MHRV,steps,-100,100,0,held,Auto|"
+      "CAPI,BOARDA,AXIS,END",
+      ask(board, "CAPI,BOARDA,AXIS,LIST?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,LIST?,3,index",
+                           ask(board, "CAPI,BOARDA,AXIS,LIST?,3"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,OK,MOVE,0",
+                           ask(board, "CAPI,BOARDA,AXIS,MOVE,0,80,50"));
+  TEST_ASSERT_EQUAL(80, axes.lastTarget);
+  TEST_ASSERT_TRUE(axes.hasSpeed);
+  TEST_ASSERT_EQUAL(50, axes.speed);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,MOVE,0,range",
+                           ask(board, "CAPI,BOARDA,AXIS,MOVE,0,101"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,REL,0,unknown",
+                           ask(board, "CAPI,BOARDA,AXIS,REL,0,10"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,VEL,0,unknown",
+                           ask(board, "CAPI,BOARDA,AXIS,VEL,0,20"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,OK,REL,1",
+                           ask(board, "CAPI,BOARDA,AXIS,REL,1,-45,60"));
+  TEST_ASSERT_EQUAL(-45, axes.lastTarget);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,OK,VEL,1",
+                           ask(board, "CAPI,BOARDA,AXIS,VEL,1,-80"));
+  TEST_ASSERT_EQUAL(-80, axes.lastVel);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,OK,HOME,0",
+                           ask(board, "CAPI,BOARDA,AXIS,HOME,0"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,OK,HOME,-",
+                           ask(board, "CAPI,BOARDA,AXIS,HOME,*"));
+  TEST_ASSERT_EQUAL(kAllItems, axes.lastIndex);
+  // Managed axis blocks MOVE/REL/VEL/HOME, but STOP still runs.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,MOVE,2,managed",
+                           ask(board, "CAPI,BOARDA,AXIS,MOVE,2,0"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,REL,2,managed",
+                           ask(board, "CAPI,BOARDA,AXIS,REL,2,5"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,VEL,2,managed",
+                           ask(board, "CAPI,BOARDA,AXIS,VEL,2,10"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,HOME,2,managed",
+                           ask(board, "CAPI,BOARDA,AXIS,HOME,2"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,OK,STOP,2",
+                           ask(board, "CAPI,BOARDA,AXIS,STOP,2"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,OK,STOP,-",
+                           ask(board, "CAPI,BOARDA,AXIS,STOP,*"));
+  // Interlock error propagates; config_rev/dirty unchanged.
+  axes.nextResult = Result::failure(ErrorReason::kInterlock);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,MOVE,0,interlock",
+                           ask(board, "CAPI,BOARDA,AXIS,MOVE,0,0"));
+  TEST_ASSERT_EQUAL(5, board.configRev());
+  TEST_ASSERT_FALSE(board.dirty());
+  // Write-once: line 1 does not repeat write.
+  int calls = axes.calls;
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,AXIS,STOP,*", 1));
+  TEST_ASSERT_EQUAL(calls, axes.calls);
+  // Out-of-range index.
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,MOVE,3,index",
+                           ask(board, "CAPI,BOARDA,AXIS,MOVE,3,0"));
+  // Default AxisHandler returns unknown.
+  class BareAxes : public AxisHandler {
+   public:
+    uint8_t axisCount() override { return 1; }
+    void axisRecord(uint8_t, AxisRecord& r) override {
+      r.flags = Span::of("HRV");
+      r.unit = AxisUnit::kPercent;
+      r.min = 0;
+      r.max = 100;
+      r.state = AxisState::kIdle;
+    }
+  };
+  BareAxes bare;
+  board.setAxisHandler(&bare);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,MOVE,0,unknown",
+                           ask(board, "CAPI,BOARDA,AXIS,MOVE,0,10"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,REL,0,unknown",
+                           ask(board, "CAPI,BOARDA,AXIS,REL,0,10"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,VEL,0,unknown",
+                           ask(board, "CAPI,BOARDA,AXIS,VEL,0,10"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,HOME,0,unknown",
+                           ask(board, "CAPI,BOARDA,AXIS,HOME,0"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,AXIS,ERR,STOP,0,unknown",
+                           ask(board, "CAPI,BOARDA,AXIS,STOP,0"));
+}
+
 void test_list_servos(void) {
   Board board(description("", 0), &servos, &commands, 0);
   TEST_ASSERT_EQUAL_STRING(
@@ -695,6 +862,7 @@ int main(int, char**) {
   RUN_TEST(test_command_prefixes);
   RUN_TEST(test_rich_commands_and_sys);
   RUN_TEST(test_lights);
+  RUN_TEST(test_axes);
   RUN_TEST(test_list_servos);
   RUN_TEST(test_list_commands);
   RUN_TEST(test_writes);

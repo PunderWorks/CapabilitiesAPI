@@ -249,6 +249,16 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
   sliders, color pickers, blackout toggles, and mode pickers without overloading `CMD`. Keeping mode
   labels behind `MODES?,<n>` keeps `LIGHT,LIST?` fast on low-bandwidth links.
 
+### Non-servo actuators (`AXIS` v1)
+
+- **Decision:** add `AXIS` v1 (`CAP,AXIS,1,<count>`) for encoder-tracked motors, lifters, and
+  continuous rotary axes with signed `min`/`max`/`pos` bounds, units (`pct`/`deg`/`mm`/`steps`),
+  capability flags (`H`/`R`/`V`/`W`/`M`), and `MOVE`, `REL`, `VEL`, `HOME`, and `STOP` verbs.
+- **Why:** `SERVO` assumes microsecond pulse endpoints (`closed_us`/`open_us`), which cannot
+  represent encoder-tracked DC motors, continuous 360° spin, relative degree moves, or unhomed
+  states. Keeping `AXIS` separate preserves `SERVO` simplicity and lets boards with interlocks
+  return `interlock` on unsafe moves.
+
 ### How the definition is written
 
 - **The definition:** a prose spec ([model.md](model.md), [serial.md](serial.md)) and shared test

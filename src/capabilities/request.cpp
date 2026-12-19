@@ -186,8 +186,57 @@ bool supports(Capability capability, uint8_t capabilities) {
       return (capabilities & kSysCapability) != 0;
     case Capability::kLight:
       return (capabilities & kLightCapability) != 0;
+    case Capability::kAxis:
+      return (capabilities & kAxisCapability) != 0;
     default:
       return false;
+  }
+}
+
+RequestStatus readSigned(FieldReader& fields, int32_t min, int32_t max, int32_t& out,
+                         Request& request) {
+  Span text;
+  if (!fields.next(text)) return fail(request, ErrorReason::kSyntax);
+  NumberStatus status = parseSignedDecimal(text, min, max, out);
+  if (status != NumberStatus::kOk) return failNumber(request, status);
+  return RequestStatus::kOk;
+}
+
+RequestStatus readOptionalSpeed(FieldReader& fields, Request& request) {
+  Span text;
+  if (!fields.next(text) || text.empty()) return RequestStatus::kOk;
+  uint32_t value = 0;
+  NumberStatus status = parseDecimal(text, 100, value);
+  if (status != NumberStatus::kOk) return failNumber(request, status);
+  request.hasSpeed = true;
+  request.speed = static_cast<uint8_t>(value);
+  return RequestStatus::kOk;
+}
+
+RequestStatus readAxis(FieldReader& fields, Request& request) {
+  static constexpr int32_t kInt32Min = static_cast<int32_t>(-2147483647L - 1L);
+  static constexpr int32_t kInt32Max = static_cast<int32_t>(2147483647L);
+  switch (request.verb) {
+    case Verb::kList:
+      return readList(fields, request);
+    case Verb::kMove:
+    case Verb::kRel: {
+      RequestStatus status = readIndex(fields, false, request);
+      if (status != RequestStatus::kOk) return status;
+      status = readSigned(fields, kInt32Min, kInt32Max, request.target, request);
+      return status == RequestStatus::kOk ? readOptionalSpeed(fields, request) : status;
+    }
+    case Verb::kVel: {
+      RequestStatus status = readIndex(fields, false, request);
+      return status == RequestStatus::kOk
+                 ? readSigned(fields, -100, 100, request.target, request)
+                 : status;
+    }
+    case Verb::kHome:
+    case Verb::kStop:
+      return readIndex(fields, true, request);
+    default:
+      return fail(request, ErrorReason::kUnknown);
   }
 }
 
@@ -302,6 +351,7 @@ RequestStatus parseRequest(const char* line, size_t size, const char* boardId,
 
   if (request.capability == Capability::kServo) return readServo(fields, request);
   if (request.capability == Capability::kLight) return readLight(fields, request);
+  if (request.capability == Capability::kAxis) return readAxis(fields, request);
   if (request.capability == Capability::kSys) {
     return isSysVerb(request.verb) ? RequestStatus::kOk : fail(request, ErrorReason::kUnknown);
   }
@@ -336,7 +386,7 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
   }
 
   if (request.capability != Capability::kServo && request.capability != Capability::kCmd &&
-      request.capability != Capability::kLight) {
+      request.capability != Capability::kLight && request.capability != Capability::kAxis) {
     return 0;
   }
   if (request.capability == Capability::kLight && request.verb != Verb::kList &&
@@ -345,17 +395,25 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
       request.verb != Verb::kMode) {
     return 0;
   }
+  if (request.capability == Capability::kAxis && request.verb != Verb::kList &&
+      request.verb != Verb::kMove && request.verb != Verb::kRel && request.verb != Verb::kVel &&
+      request.verb != Verb::kHome && request.verb != Verb::kStop) {
+    return 0;
+  }
   line.field(capabilityName(request.capability));
   line.field(verbName(request.verb));
   bool needsIndex = request.verb != Verb::kList && request.verb != Verb::kSave &&
-                    request.verb != Verb::kHome && request.verb != Verb::kMoves;
+                    !(request.capability == Capability::kServo && request.verb == Verb::kHome) &&
+                    request.verb != Verb::kMoves;
   if (needsIndex && !request.hasIndex) return 0;
   if (request.verb == Verb::kMoves && request.hasIndex) return 0;
   if (request.hasIndex) {
     bool all = request.index == kAllItems;
     bool allAllowed = request.verb == Verb::kReset || request.verb == Verb::kRelax ||
                       request.verb == Verb::kPower || request.verb == Verb::kBright ||
-                      request.verb == Verb::kColor;
+                      request.verb == Verb::kColor ||
+                      (request.capability == Capability::kAxis &&
+                       (request.verb == Verb::kHome || request.verb == Verb::kStop));
     if (all && !allAllowed) return 0;
     if (all) {
       line.field("*");
@@ -389,7 +447,22 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
       }
       break;
     case Verb::kMove:
-      if (!writeMoveParams(line, request)) return 0;
+      if (request.capability == Capability::kAxis) {
+        if (request.hasSpeed && request.speed > 100) return 0;
+        line.signedNumber(request.target);
+        if (request.hasSpeed) line.number(request.speed);
+      } else if (!writeMoveParams(line, request)) {
+        return 0;
+      }
+      break;
+    case Verb::kRel:
+      if (request.hasSpeed && request.speed > 100) return 0;
+      line.signedNumber(request.target);
+      if (request.hasSpeed) line.number(request.speed);
+      break;
+    case Verb::kVel:
+      if (request.target < -100 || request.target > 100) return 0;
+      line.signedNumber(request.target);
       break;
     case Verb::kMoves:
       if (request.mask == 0) return 0;

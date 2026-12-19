@@ -49,15 +49,16 @@ mod text;
 mod writer;
 
 pub use board::{
-    Answer, Board, BoardDescription, CommandHandler, FlagCapabilities, LightHandler, NoCommands, NoLights,
-    NoServos, NoSystem, ServoHandler, ServoMove, SystemHandler, move_duration_ms, percent_to_us,
+    Answer, AxisHandler, Board, BoardDescription, CommandHandler, FlagCapabilities, LightHandler, NoAxes,
+    NoCommands, NoLights, NoServos, NoSystem, ServoHandler, ServoMove, SystemHandler, move_duration_ms,
+    percent_to_us,
 };
 pub use checksum::{ChecksumStatus, check_checksum, crc8, write_checksum};
 pub use link::{BoardLink, BoardLinkSink, MAX_ROLL_CALL_DELAY_MS, NO_PATH};
 pub use protocol::*;
 pub use reply::{
-    BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, LightModeRecord, LightRecord, Reply,
-    ReplyBody, ServoRecord, format_reply, parse_reply,
+    AxisRecord, BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, LightModeRecord, LightRecord,
+    Reply, ReplyBody, ServoRecord, format_reply, parse_reply,
 };
 pub use request::{
     Index, LightModeTarget, MoveTarget, ParsedRequest, Request, RequestBody, RequestError, ServoSetting,

@@ -110,6 +110,7 @@ Each **capability** entry:
 | `CMD` | 1 | commands | Lists the serial commands the board accepts. [Below](#cmd). |
 | `SYS` | 1 | none | Board-level control: emergency stop (`STOP`), `SAVE`, `RESET`, `REBOOT`. [Below](#sys). |
 | `LIGHT` | 1 | light zones | Lists lighting zones and controls power/blackout, brightness, RGB color, and modes. [Below](#light). |
+| `AXIS` | 1 | axes | Lists motor/lifter/rotary axes with position, limits, velocity, homing, and stop controls. [Below](#axis). |
 | `OTA` | 1 | none | Flag: the board can be updated over Wi-Fi, in its own way. How is not specified |
 | `CANFW` | 1 | none | Flag: the board takes firmware over CAN, so a client can flash it over the bus |
 | `WIFIAP` | 1 | none | Flag: the board can run a Wi-Fi access point |
@@ -298,6 +299,33 @@ Each **mode** entry (`MODES?`):
 | `MODE` | Set active mode `m` (validated `< mode_count`, else `range`) or `R` (random; requires flag `R`, else `unknown`) for zone `n` |
 
 Light controls are live runtime changes and do not bump `config_rev` or set `dirty`.
+
+## AXIS
+
+Encoder-tracked motors, lifters, rotary turrets, and other non-RC-pulse actuators.
+
+| Field | Type | Limits | Meaning |
+|---|---|---|---|
+| `n` | integer | 0–254 | Axis index, stable |
+| `group` | path | 0–28 chars, `A-Za-z0-9 _-` and `/` between parts | Where it is, e.g. `Head/Periscope` |
+| `flags` | set of letters | `A-Z`, each at most once | `H` homeable, `R` relative moves (`REL`), `V` velocity/continuous spin (`VEL`), `W` wraps modulo `max`, `M` managed by board. Unknown flags ignored |
+| `unit` | enum | `pct`, `deg`, `mm`, `steps` | Position/move unit. Unknown unit reads as `unknown` |
+| `min` | signed int32 | −2147483648..2147483647 | Minimum absolute target (`min <= max`) |
+| `max` | signed int32 | −2147483648..2147483647 | Maximum absolute target (`min <= max`) |
+| `pos` | signed int32, optional | −2147483648..2147483647 | Last known/commanded position, or empty if unknown/unhomed |
+| `state` | enum | `idle`, `moving`, `homing`, `spinning`, `held`, `fault`, `unhomed` | Unknown state reads as `unknown` |
+| `label` | text | 0–24 chars, not `,` `;` `=` `@` `*` | A name for people |
+
+| Operation | Effect |
+|---|---|
+| `LIST?` | Every axis, or axis `n` |
+| `MOVE` | Move axis `n` to signed absolute `target` (validated within `[min, max]`, else `range`) with optional `speed` (`0–100`). Refused with `managed` if flag `M` is set |
+| `REL` | Move axis `n` by signed `delta` (requires flag `R`, else `unknown`; refused with `managed` if flag `M` is set) with optional `speed` (`0–100`) |
+| `VEL` | Set continuous velocity `speed` (`-100..100`, requires flag `V`, else `unknown`; refused with `managed` if flag `M` is set) |
+| `HOME` | Home axis `n` (requires flag `H`, else `unknown`; refused with `managed` if flag `M` is set) or `*` (every homeable non-managed axis) |
+| `STOP` | Stop axis `n` or `*` (always allowed, even on managed axes) |
+
+Axis controls are live runtime changes and do not bump `config_rev` or set `dirty`. Boards may refuse unsafe moves with `interlock` (for example lowering while a rotary axis is not homed) or `stopped` while an emergency stop is active.
 
 ## Out of scope for v1
 
