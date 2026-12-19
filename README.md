@@ -10,13 +10,14 @@ of its own.
 
 ## Status
 
-**v0.4.0: the C++ library, both sides, on serial and CAN, and the Rust crate's line codec and
-board side. Supports command prefixes, simultaneous masked servo moves (`MOVES`), and optional
-easing tokens on `MOVE` and `MOVES`.**
+**v0.5.0: the C++ library (both sides, on serial, CAN, and WCB ESP-NOW mesh) and the Rust `no_std`
+crate (line codec and board side). Adds portable `BoardLink` + WCB adapter, `SYS` v1 (with silent
+broadcast `STOP`), `CMD` v1 templates/groups/flags, expanded `PREFIX` (16×16 + `I`/`W` flags),
+`LIGHT` v1, `AXIS` v1, `TELEM` v1, `PARAM` v1, and `WIFIAP` v2 status/ON/OFF control.**
 
 | Document | Contents |
 |---|---|
-| [docs/model.md](docs/model.md) | The data model: what a board reports, and the SERVO and CMD capabilities |
+| [docs/model.md](docs/model.md) | The data model: what a board reports, and the `SERVO`, `CMD`, `SYS`, `LIGHT`, `AXIS`, `TELEM`, `PARAM`, and `WIFIAP` capabilities |
 | [docs/serial.md](docs/serial.md) | The line encoding: `CAPI,...` text lines with a checksum, on serial and on CAN |
 | [vectors/serial.jsonl](vectors/serial.jsonl) | Shared test vectors that every implementation must pass |
 | [docs/boards.md](docs/boards.md) | What every board and bridge must do |
@@ -40,7 +41,7 @@ Add it to an environment with a pinned tag:
 
 ```ini
 lib_deps =
-	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.4.0
+	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.5.0
 ```
 
 ### Arduino IDE
@@ -75,7 +76,7 @@ into the caller's buffer.
 | `formatRequest`, `parseReply` | Clients: write a request, read the replies |
 | `LineWriter` | Building a line field by field, with its checksum |
 | `crc8`, `checkChecksum`, `writeChecksum` | The `*HH` checksum on its own |
-| `Board`, with your `ServoHandler` and `CommandHandler` | Boards: answer every request from the board's description and its handlers. It checks indexes, managed servos and travel limits, and keeps `config_rev` and `dirty` |
+| `Board`, with optional handlers (`ServoHandler`, `CommandHandler`, `SystemHandler`, `LightHandler`, `AxisHandler`, `TelemHandler`, `ParamHandler`, `WifiApHandler`) | Boards: answer every request from the board's description and its handlers. Checks indexes, managed items, bounds, and flags, and keeps `config_rev` and `dirty` |
 | `BoardLink`, with your `BoardLinkSink` | Boards: multi-path active-path locking, roll-call delay, and paced on-demand multi-line replies |
 | `StreamBoard` (Arduino) | Serves a `Board` on a serial port, with the roll-call delay |
 | `WcbBoardLink` (WCB_Client) | Header-only ESP32/Arduino adapter (`capabilities/wcb/board_link.h`) serving a `Board` on a WCB ESP-NOW mesh and optional serial `Stream` |
@@ -98,7 +99,7 @@ both libraries:
 
 ```ini
 lib_deps =
-	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.4.0
+	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.5.0
 	https://github.com/PunderWorks/PunderCAN.git#v0.4.0
 ```
 
@@ -111,14 +112,14 @@ dependency with a pinned tag:
 
 ```toml
 [dependencies]
-capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "v0.4.0" }
+capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "v0.5.0" }
 ```
 
 | Item | For |
 |---|---|
 | `parse_request`, `format_reply`, `format_request`, `parse_reply` | The line codec. A request or reply body is an enum with one variant per kind of line |
 | `LineWriter`, `crc8`, `check_checksum`, `write_checksum` | Building a line field by field, and the checksum on its own |
-| `Board`, with your `ServoHandler` and `CommandHandler` | Boards: answer every request from the board's description and its handlers, as C++'s `Board` does. `answer_exchange` is the form for CAN's Exchange |
+| `Board`, with optional handlers (`ServoHandler`, `CommandHandler`, `SystemHandler`, `LightHandler`, `AxisHandler`, `TelemHandler`, `ParamHandler`, `WifiApHandler`) | Boards: answer every request from the board's description and its handlers, as C++'s `Board` does. `answer_exchange` is the form for CAN's Exchange |
 | `BoardLink`, with your `BoardLinkSink` | Boards: multi-path active-path locking, roll-call delay, and paced on-demand multi-line replies |
 
 There is no Rust client yet: one comes when a Rust controller needs it.
