@@ -755,6 +755,76 @@ void test_telem_and_params(void) {
                            ask(board, "CAPI,BOARDA,PARAM,RESET,0"));
 }
 
+class FakeWifiAp : public WifiApHandler {
+ public:
+  bool enabled = false;
+  int calls = 0;
+  Result nextResult = Result::success();
+
+  void wifiApStatus(WifiApStatus& s) override {
+    s.state = enabled ? WifiApState::kOn : WifiApState::kOff;
+    s.ssid = Span::of("BoardA-AP");
+    s.ip = enabled ? Span::of("192.168.4.1") : Span();
+  }
+  Result setWifiApEnabled(bool on) override {
+    ++calls;
+    if (nextResult.ok) enabled = on;
+    return nextResult;
+  }
+};
+
+void test_wifi_ap(void) {
+  // Flag-only board advertises WIFIAP v1 and refuses requests with unknown.
+  Board flagOnly(description("", kWifiApFlag), nullptr, nullptr, 3);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,3,0,Board A|"
+      "CAPI,BOARDA,CAPS,CAP,WIFIAP,1|CAPI,BOARDA,CAPS,END",
+      ask(flagOnly, "CAPI,BOARDA,CAPS?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,WIFIAP,ERR,STATUS?,-,unknown",
+                           ask(flagOnly, "CAPI,BOARDA,WIFIAP,STATUS?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,WIFIAP,ERR,ON,-,unknown",
+                           ask(flagOnly, "CAPI,BOARDA,WIFIAP,ON"));
+
+  // Controllable board advertises WIFIAP v2 once, even with kWifiApFlag set.
+  FakeWifiAp wifiAp;
+  Board board(description("", kOtaFlag | kWifiApFlag), nullptr, nullptr, 3);
+  board.setWifiApHandler(&wifiAp);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,3,0,Board A|"
+      "CAPI,BOARDA,CAPS,CAP,WIFIAP,2|CAPI,BOARDA,CAPS,CAP,OTA,1|CAPI,BOARDA,CAPS,END",
+      ask(board, "CAPI,BOARDA,CAPS?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,WIFIAP,STAT,off,BoardA-AP,|CAPI,BOARDA,WIFIAP,END",
+                           ask(board, "CAPI,BOARDA,WIFIAP,STATUS?"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,WIFIAP,OK,ON,-", ask(board, "CAPI,BOARDA,WIFIAP,ON"));
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,WIFIAP,STAT,on,BoardA-AP,192.168.4.1|CAPI,BOARDA,WIFIAP,END",
+      ask(board, "CAPI,BOARDA,WIFIAP,STATUS?"));
+  // Runtime-only: config_rev and dirty stay untouched.
+  TEST_ASSERT_EQUAL(3, board.configRev());
+  TEST_ASSERT_FALSE(board.dirty());
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,WIFIAP,OK,OFF,-", ask(board, "CAPI,BOARDA,WIFIAP,OFF"));
+  TEST_ASSERT_FALSE(wifiAp.enabled);
+  // Write-once on CAN: line 1 does not repeat toggle.
+  int calls = wifiAp.calls;
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,WIFIAP,ON", 1));
+  TEST_ASSERT_EQUAL(calls, wifiAp.calls);
+  // Read-only default handler refuses ON/OFF with readonly.
+  class ReadOnlyWifiAp : public WifiApHandler {
+   public:
+    void wifiApStatus(WifiApStatus& s) override {
+      s.state = WifiApState::kOn;
+      s.ssid = Span::of("ReadOnlyAP");
+      s.ip = Span::of("192.168.4.1");
+    }
+  };
+  ReadOnlyWifiAp ro;
+  board.setWifiApHandler(&ro);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,WIFIAP,ERR,OFF,-,readonly",
+                           ask(board, "CAPI,BOARDA,WIFIAP,OFF"));
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,WIFIAP,ERR,ON,-,readonly",
+                           ask(board, "CAPI,BOARDA,WIFIAP,ON"));
+}
+
 void test_list_servos(void) {
   Board board(description("", 0), &servos, &commands, 0);
   TEST_ASSERT_EQUAL_STRING(
@@ -1040,6 +1110,7 @@ int main(int, char**) {
   RUN_TEST(test_lights);
   RUN_TEST(test_axes);
   RUN_TEST(test_telem_and_params);
+  RUN_TEST(test_wifi_ap);
   RUN_TEST(test_list_servos);
   RUN_TEST(test_list_commands);
   RUN_TEST(test_writes);

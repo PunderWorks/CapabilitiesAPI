@@ -31,7 +31,8 @@ bool isWrite(Verb verb) {
          verb == Verb::kMove || verb == Verb::kMoves || verb == Verb::kHome ||
          verb == Verb::kRelax || verb == Verb::kStop || verb == Verb::kReboot ||
          verb == Verb::kPower || verb == Verb::kBright || verb == Verb::kColor ||
-         verb == Verb::kMode || verb == Verb::kRel || verb == Verb::kVel;
+         verb == Verb::kMode || verb == Verb::kRel || verb == Verb::kVel ||
+         verb == Verb::kOn || verb == Verb::kOff;
 }
 
 Span tokenAt(const char* text, uint8_t index) {
@@ -90,6 +91,7 @@ Board::Board(const BoardDescription& description, ServoHandler* servos, CommandH
       axes_(nullptr),
       telem_(nullptr),
       params_(nullptr),
+      wifiAp_(nullptr),
       commandPrefixFlags_(nullptr),
       configRev_(configRev),
       dirty_(false) {
@@ -108,7 +110,8 @@ uint8_t Board::capabilityMask() const {
                               (lights_ ? kLightCapability : 0) |
                               (axes_ ? kAxisCapability : 0) |
                               (telem_ ? kTelemCapability : 0) |
-                              (params_ ? kParamCapability : 0));
+                              (params_ ? kParamCapability : 0) |
+                              (wifiAp_ ? kWifiApCapability : 0));
 }
 
 BoardInfo Board::info() const {
@@ -178,6 +181,8 @@ Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out
       return pollTelem(request, lineIndex, out, outSize);
     case Verb::kOpts:
       return listParamOpts(request, lineIndex, out, outSize);
+    case Verb::kStatus:
+      return wifiApStatus(request, lineIndex, out, outSize);
     default:
       break;
   }
@@ -188,6 +193,7 @@ Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out
   if (request.capability == Capability::kLight) return lightWrite(request, out, outSize);
   if (request.capability == Capability::kAxis) return axisWrite(request, out, outSize);
   if (request.capability == Capability::kParam) return paramWrite(request, out, outSize);
+  if (request.capability == Capability::kWifiAp) return wifiApWrite(request, out, outSize);
   return servoWrite(request, out, outSize);
 }
 
@@ -278,7 +284,15 @@ Answer Board::discovery(const Request& request, uint8_t lineIndex, char* out, si
     cap.entry.count = params_->paramCount();
     return write(cap, true, out, outSize);
   }
+  if (wifiAp_ && lineIndex == line++) {
+    cap.entry.name = Span::of(capabilityName(Capability::kWifiAp));
+    cap.entry.version = 2;
+    cap.entry.hasCount = false;
+    cap.entry.count = 0;
+    return write(cap, true, out, outSize);
+  }
   for (const FlagCapability& flag : kFlagCapabilities) {
+    if (flag.flag == kWifiApFlag && wifiAp_) continue;  // superseded by WIFIAP v2
     if ((description_.flags & flag.flag) && lineIndex == line++) {
       cap.entry.name = Span::of(flag.name);
       return write(cap, true, out, outSize);
@@ -707,6 +721,27 @@ Answer Board::paramWrite(const Request& request, char* out, size_t outSize) {
   reply.verb = request.verbName;
   reply.hasIndex = request.hasIndex;
   reply.index = request.index;
+  return write(reply, false, out, outSize);
+}
+
+Answer Board::wifiApStatus(const Request& request, uint8_t lineIndex, char* out,
+                           size_t outSize) const {
+  if (lineIndex == 0) {
+    Reply reply = baseReply(request, ReplyKind::kStat);
+    reply.wifiAp = WifiApStatus();
+    wifiAp_->wifiApStatus(reply.wifiAp);
+    return write(reply, true, out, outSize);
+  }
+  if (lineIndex == 1) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  return nothing();
+}
+
+Answer Board::wifiApWrite(const Request& request, char* out, size_t outSize) {
+  // Runtime-only: never modifies configRev_ or dirty_.
+  Result result = wifiAp_->setWifiApEnabled(request.verb == Verb::kOn);
+  if (!result.ok) return error(request, result.reason, out, outSize);
+  Reply reply = baseReply(request, ReplyKind::kOk);
+  reply.verb = request.verbName;
   return write(reply, false, out, outSize);
 }
 

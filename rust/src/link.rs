@@ -17,7 +17,8 @@
 //!   `HERE` or in-flight reply on that path.
 
 use crate::board::{
-    AxisHandler, Board, CommandHandler, LightHandler, ParamHandler, ServoHandler, SystemHandler, TelemHandler,
+    AxisHandler, Board, CommandHandler, LightHandler, ParamHandler, ServoHandler, SystemHandler,
+    TelemHandler, WifiApHandler,
 };
 use crate::protocol::{Capability, MAX_HERE_LENGTH, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH, Verb};
 use crate::request::ParsedRequest;
@@ -128,9 +129,10 @@ impl BoardLink {
         A: AxisHandler,
         T: TelemHandler,
         P: ParamHandler,
+        W: WifiApHandler,
     >(
         &mut self,
-        board: &mut Board<'_, S, C, Y, L, A, T, P>,
+        board: &mut Board<'_, S, C, Y, L, A, T, P, W>,
         sink: &mut impl BoardLinkSink,
         line: &[u8],
         origin: u8,
@@ -183,9 +185,10 @@ impl BoardLink {
         A: AxisHandler,
         T: TelemHandler,
         P: ParamHandler,
+        W: WifiApHandler,
     >(
         &mut self,
-        board: &mut Board<'_, S, C, Y, L, A, T, P>,
+        board: &mut Board<'_, S, C, Y, L, A, T, P, W>,
         sink: &mut impl BoardLinkSink,
     ) {
         if self.here_length != 0

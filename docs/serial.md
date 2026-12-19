@@ -445,6 +445,24 @@ CAPI,<b>,PARAM,REC,<n>,<group>,<key>,<type>,<flags>,<min>,<max>,<opt_count>,<val
 CAPI,<b>,PARAM,OPT,<n>,<o>,<value>
 ```
 
+## WIFIAP (version 2)
+
+A flag-only board reports `CAP,WIFIAP,1` and answers every `WIFIAP` request with `ERR,...,unknown`.
+A board implementing status/control reports `CAP,WIFIAP,2` (and omits `CAP,WIFIAP,1`).
+
+| Request | Reply |
+|---|---|
+| `CAPI,<b>,WIFIAP,STATUS?` | `STAT` line, then `END` |
+| `CAPI,<b>,WIFIAP,ON` | `OK,ON,-` or `ERR,ON,-,<reason>` |
+| `CAPI,<b>,WIFIAP,OFF` | `OK,OFF,-` or `ERR,OFF,-,<reason>` |
+
+```
+CAPI,<b>,WIFIAP,STAT,<state>,<ssid>,<ip>
+```
+
+`state` is `off` or `on` (unknown reads as `unknown`). `ssid` is 0–32 printable ASCII characters
+without `,`. `ip` is 0–39 printable ASCII characters without `,` (empty when off or unknown).
+
 ## Worst-case lengths
 
 With every field at its limit, the longest board id (6 characters) and the checksum:
@@ -470,6 +488,8 @@ With every field at its limit, the longest board id (6 characters) and the check
 | `PARAM,SET` request, 16-char value | 45 | 63 |
 | `PARAM,REC` reply, with 26 flag letters and signed bounds | 176 | 179 |
 | `PARAM,OPT` reply, 16-char value | 49 | 179 |
+| `WIFIAP,STATUS?` request | 29 | 63 |
+| `WIFIAP,STAT` reply, 32-char SSID and 39-char IP | 103 | 179 |
 | `DESC` reply with `n` | 156 | 179 |
 | `CAPS,PREFIX` reply, 16-char prefix and 26 flag letters | 70 | 179 |
 
@@ -510,7 +530,7 @@ request is then 64 bytes, and a full reply 180 bytes (26 frames).
     on demand, so it keeps no state between calls.
   - Lines are built when asked for, so a `state` read on page 3 is the state at that moment.
 - **Writes run once:**
-  - A write (SET, SAVE, RESET, MOVE, MOVES, HOME, RELAX, STOP, REBOOT, POWER, BRIGHT, COLOR, MODE, REL, VEL) always has a one-line reply (or none for broadcast `CAPI,*,SYS,STOP`), so a client never
+  - A write (SET, SAVE, RESET, MOVE, MOVES, HOME, RELAX, STOP, REBOOT, POWER, BRIGHT, COLOR, MODE, REL, VEL, ON, OFF) always has a one-line reply (or none for broadcast `CAPI,*,SYS,STOP`), so a client never
     asks for it at a later index.
   - A board carries out a write only at index 0, and answers a write at any other index with an
     empty line, without carrying it out.

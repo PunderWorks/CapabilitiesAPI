@@ -222,6 +222,22 @@ class ParamHandler {
   ~ParamHandler() {}
 };
 
+// Wi-Fi access point status and runtime ON/OFF control (WIFIAP v2).
+class WifiApHandler {
+ public:
+  // Fills in the current runtime AP state, SSID, and optional IP.
+  virtual void wifiApStatus(WifiApStatus& status) = 0;
+  // Enables or disables the SoftAP at runtime without persisting to flash or
+  // changing config_rev/dirty. Default refuses with readonly.
+  virtual Result setWifiApEnabled(bool enabled) {
+    (void)enabled;
+    return Result::failure(ErrorReason::kReadonly);
+  }
+
+ protected:
+  ~WifiApHandler() {}
+};
+
 // Capabilities that are only flags (docs/model.md#capabilities).
 constexpr uint8_t kOtaFlag = 1 << 0;
 constexpr uint8_t kCanFirmwareFlag = 1 << 1;
@@ -288,6 +304,9 @@ class Board {
   void setTelemHandler(TelemHandler* telem) { telem_ = telem; }
   // Attaches an optional PARAM v1 handler.
   void setParamHandler(ParamHandler* params) { params_ = params; }
+  // Attaches an optional WIFIAP v2 handler (reports CAP,WIFIAP,2 instead of
+  // the v1 flag line).
+  void setWifiApHandler(WifiApHandler* wifiAp) { wifiAp_ = wifiAp; }
   // Space-separated flags aligned with commandPrefixes ("-" means empty flags
   // for that prefix index).
   void setCommandPrefixFlags(const char* flags) { commandPrefixFlags_ = flags; }
@@ -315,11 +334,13 @@ class Board {
   Answer pollTelem(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer listParams(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer listParamOpts(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
+  Answer wifiApStatus(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer servoWrite(const Request& request, char* out, size_t outSize);
   Answer systemWrite(const Request& request, char* out, size_t outSize);
   Answer lightWrite(const Request& request, char* out, size_t outSize);
   Answer axisWrite(const Request& request, char* out, size_t outSize);
   Answer paramWrite(const Request& request, char* out, size_t outSize);
+  Answer wifiApWrite(const Request& request, char* out, size_t outSize);
   Result moveServo(const Request& request);
   Result moveServos(const Request& request);
   uint8_t capabilityMask() const;
@@ -332,6 +353,7 @@ class Board {
   AxisHandler* axes_;
   TelemHandler* telem_;
   ParamHandler* params_;
+  WifiApHandler* wifiAp_;
   const char* commandPrefixFlags_;
   uint16_t configRev_;
   bool dirty_;

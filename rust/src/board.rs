@@ -11,7 +11,8 @@ use crate::protocol::{
 };
 use crate::reply::{
     AxisRecord, BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, LightModeRecord, LightRecord,
-    ParamOptionRecord, ParamRecord, Reply, ReplyBody, ServoRecord, TelemRecord, TelemValRecord, format_reply,
+    ParamOptionRecord, ParamRecord, Reply, ReplyBody, ServoRecord, TelemRecord, TelemValRecord, WifiApStatus,
+    format_reply,
 };
 use crate::request::{
     Index, LightModeTarget, MoveTarget, ParsedRequest, Request, RequestBody, ServoSetting, parse_request,
@@ -563,6 +564,41 @@ impl<T: ParamHandler + ?Sized> ParamHandler for &mut T {
     }
 }
 
+/// Wi-Fi access point status and runtime ON/OFF control (`WIFIAP` v2).
+pub trait WifiApHandler {
+    /// Current runtime AP state, SSID, and optional IP.
+    fn wifi_ap_status(&self) -> WifiApStatus<'_>;
+    /// Enables or disables the `SoftAP` at runtime without persisting to flash
+    /// or changing `config_rev`/`dirty`. Default refuses with
+    /// [`ErrorReason::Readonly`].
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn set_wifi_ap_enabled(&mut self, _enabled: bool) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Readonly)
+    }
+}
+
+/// A board with no `WIFIAP` v2 handler. It can't be built.
+#[derive(Debug)]
+pub enum NoWifiAp {}
+
+impl WifiApHandler for NoWifiAp {
+    fn wifi_ap_status(&self) -> WifiApStatus<'_> {
+        match *self {}
+    }
+}
+
+impl<T: WifiApHandler + ?Sized> WifiApHandler for &mut T {
+    fn wifi_ap_status(&self) -> WifiApStatus<'_> {
+        (**self).wifi_ap_status()
+    }
+    fn set_wifi_ap_enabled(&mut self, enabled: bool) -> Result<(), ErrorReason> {
+        (**self).set_wifi_ap_enabled(enabled)
+    }
+}
+
 /// Capabilities that are only flags (`docs/model.md`, "Capabilities").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlagCapabilities {
@@ -619,6 +655,7 @@ pub struct Board<
     A = NoAxes,
     T = NoTelem,
     P = NoParams,
+    W = NoWifiAp,
 > {
     description: BoardDescription<'d>,
     servos: Option<S>,
@@ -628,6 +665,7 @@ pub struct Board<
     axes: Option<A>,
     telem: Option<T>,
     params: Option<P>,
+    wifi_ap: Option<W>,
     prefix_flags: &'d [&'d str],
     config_rev: u16,
     dirty: bool,
@@ -650,6 +688,7 @@ impl<'d> Board<'d> {
             axes: None,
             telem: None,
             params: None,
+            wifi_ap: None,
             prefix_flags: &[],
             config_rev,
             dirty: false,
@@ -668,10 +707,11 @@ impl<
     A: AxisHandler,
     T: TelemHandler,
     P: ParamHandler,
-> Board<'d, S, C, Y, L, A, T, P>
+    W: WifiApHandler,
+> Board<'d, S, C, Y, L, A, T, P, W>
 {
     /// The same board, with servos: SERVO is reported and answered.
-    pub fn with_servos<N: ServoHandler>(self, servos: N) -> Board<'d, N, C, Y, L, A, T, P> {
+    pub fn with_servos<N: ServoHandler>(self, servos: N) -> Board<'d, N, C, Y, L, A, T, P, W> {
         Board {
             description: self.description,
             servos: Some(servos),
@@ -681,6 +721,7 @@ impl<
             axes: self.axes,
             telem: self.telem,
             params: self.params,
+            wifi_ap: self.wifi_ap,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -690,7 +731,7 @@ impl<
     }
 
     /// The same board, with commands: CMD is reported and answered.
-    pub fn with_commands<N: CommandHandler>(self, commands: N) -> Board<'d, S, N, Y, L, A, T, P> {
+    pub fn with_commands<N: CommandHandler>(self, commands: N) -> Board<'d, S, N, Y, L, A, T, P, W> {
         Board {
             description: self.description,
             servos: self.servos,
@@ -700,6 +741,7 @@ impl<
             axes: self.axes,
             telem: self.telem,
             params: self.params,
+            wifi_ap: self.wifi_ap,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -709,7 +751,7 @@ impl<
     }
 
     /// The same board, with a `SYS` v1 handler.
-    pub fn with_system<N: SystemHandler>(self, system: N) -> Board<'d, S, C, N, L, A, T, P> {
+    pub fn with_system<N: SystemHandler>(self, system: N) -> Board<'d, S, C, N, L, A, T, P, W> {
         Board {
             description: self.description,
             servos: self.servos,
@@ -719,6 +761,7 @@ impl<
             axes: self.axes,
             telem: self.telem,
             params: self.params,
+            wifi_ap: self.wifi_ap,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -728,7 +771,7 @@ impl<
     }
 
     /// The same board, with a `LIGHT` v1 handler.
-    pub fn with_lights<N: LightHandler>(self, lights: N) -> Board<'d, S, C, Y, N, A, T, P> {
+    pub fn with_lights<N: LightHandler>(self, lights: N) -> Board<'d, S, C, Y, N, A, T, P, W> {
         Board {
             description: self.description,
             servos: self.servos,
@@ -738,6 +781,7 @@ impl<
             axes: self.axes,
             telem: self.telem,
             params: self.params,
+            wifi_ap: self.wifi_ap,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -747,7 +791,7 @@ impl<
     }
 
     /// The same board, with an `AXIS` v1 handler.
-    pub fn with_axes<N: AxisHandler>(self, axes: N) -> Board<'d, S, C, Y, L, N, T, P> {
+    pub fn with_axes<N: AxisHandler>(self, axes: N) -> Board<'d, S, C, Y, L, N, T, P, W> {
         Board {
             description: self.description,
             servos: self.servos,
@@ -757,6 +801,7 @@ impl<
             axes: Some(axes),
             telem: self.telem,
             params: self.params,
+            wifi_ap: self.wifi_ap,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -766,7 +811,7 @@ impl<
     }
 
     /// The same board, with a `TELEM` v1 handler.
-    pub fn with_telem<N: TelemHandler>(self, telem: N) -> Board<'d, S, C, Y, L, A, N, P> {
+    pub fn with_telem<N: TelemHandler>(self, telem: N) -> Board<'d, S, C, Y, L, A, N, P, W> {
         Board {
             description: self.description,
             servos: self.servos,
@@ -776,6 +821,7 @@ impl<
             axes: self.axes,
             telem: Some(telem),
             params: self.params,
+            wifi_ap: self.wifi_ap,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -795,7 +841,7 @@ impl<
     }
 
     /// The same board, with a `PARAM` v1 handler.
-    pub fn with_params<N: ParamHandler>(self, params: N) -> Board<'d, S, C, Y, L, A, T, N> {
+    pub fn with_params<N: ParamHandler>(self, params: N) -> Board<'d, S, C, Y, L, A, T, N, W> {
         Board {
             description: self.description,
             servos: self.servos,
@@ -805,12 +851,44 @@ impl<
             axes: self.axes,
             telem: self.telem,
             params: Some(params),
+            wifi_ap: self.wifi_ap,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
             last_nonce: self.last_nonce,
             last_nonce_length: self.last_nonce_length,
         }
+    }
+
+    /// The same board, with a `WIFIAP` v2 handler (reports `CAP,WIFIAP,2` and
+    /// suppresses the `flags.wifi_ap` v1 flag line).
+    pub fn with_wifi_ap<N: WifiApHandler>(self, wifi_ap: N) -> Board<'d, S, C, Y, L, A, T, P, N> {
+        Board {
+            description: self.description,
+            servos: self.servos,
+            commands: self.commands,
+            system: self.system,
+            lights: self.lights,
+            axes: self.axes,
+            telem: self.telem,
+            params: self.params,
+            wifi_ap: Some(wifi_ap),
+            prefix_flags: self.prefix_flags,
+            config_rev: self.config_rev,
+            dirty: self.dirty,
+            last_nonce: self.last_nonce,
+            last_nonce_length: self.last_nonce_length,
+        }
+    }
+
+    /// The Wi-Fi AP handler, if the board has one.
+    pub fn wifi_ap(&self) -> Option<&W> {
+        self.wifi_ap.as_ref()
+    }
+
+    /// The Wi-Fi AP handler, if the board has one, to inspect or update.
+    pub fn wifi_ap_mut(&mut self) -> Option<&mut W> {
+        self.wifi_ap.as_mut()
     }
 
     /// The parameter handler, if the board has one.
@@ -916,6 +994,7 @@ impl<
             axis: self.axes.is_some(),
             telem: self.telem.is_some(),
             param: self.params.is_some(),
+            wifi_ap: self.wifi_ap.is_some(),
         }
     }
 
@@ -964,6 +1043,7 @@ impl<
             RequestBody::Modes { index } => self.list_light_modes(&request, index, line_index, out),
             RequestBody::Poll { index } => self.poll_telem(&request, index, line_index, out),
             RequestBody::Opts { index } => self.list_param_opts(&request, index, line_index, out),
+            RequestBody::Status => self.wifi_ap_status(&request, line_index, out),
             // A write has a one-line reply, and is carried out only at line
             // 0, so a later page never runs it again.
             _ if line_index != 0 => Answer::default(),
@@ -971,6 +1051,7 @@ impl<
             _ if request.capability == Capability::Light => self.light_write(&request, out),
             _ if request.capability == Capability::Axis => self.axis_write(&request, out),
             _ if request.capability == Capability::Param => self.param_write(&request, out),
+            _ if request.capability == Capability::WifiAp => self.wifi_ap_write(&request, out),
             _ => self.servo_write(&request, out),
         }
     }
@@ -1092,9 +1173,16 @@ impl<
                     .as_ref()
                     .map(|params| entry(Capability::Param.name(), Some(params.param_count()))),
             )
+            .chain(self.wifi_ap.as_ref().map(|_| {
+                ReplyBody::Capability(CapabilityEntry {
+                    name: Capability::WifiAp.name(),
+                    version: 2,
+                    count: None,
+                })
+            }))
             .chain(flags.ota.then(|| entry("OTA", None)))
             .chain(flags.can_firmware.then(|| entry("CANFW", None)))
-            .chain(flags.wifi_ap.then(|| entry("WIFIAP", None)))
+            .chain((flags.wifi_ap && self.wifi_ap.is_none()).then(|| entry("WIFIAP", None)))
             .chain(
                 self.description
                     .command_prefixes
@@ -1590,6 +1678,44 @@ impl<
         }
     }
 
+    fn wifi_ap_status(&self, request: &Request, line_index: u8, out: &mut [u8]) -> Answer {
+        let Some(wifi_ap) = self.wifi_ap.as_ref() else {
+            return Answer::default();
+        };
+        let capability = request.capability.name();
+        match line_index {
+            0 => self.write(
+                capability,
+                ReplyBody::WifiApStatus(wifi_ap.wifi_ap_status()),
+                true,
+                out,
+            ),
+            1 => self.write(capability, ReplyBody::End, false, out),
+            _ => Answer::default(),
+        }
+    }
+
+    fn wifi_ap_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
+        let Some(wifi_ap) = self.wifi_ap.as_mut() else {
+            return Answer::default();
+        };
+        // Runtime-only: never modifies config_rev or dirty.
+        let result = match request.body {
+            RequestBody::On => wifi_ap.set_wifi_ap_enabled(true),
+            RequestBody::Off => wifi_ap.set_wifi_ap_enabled(false),
+            _ => Err(ErrorReason::Unknown),
+        };
+        if let Err(reason) = result {
+            self.error(request, reason, out)
+        } else {
+            let body = ReplyBody::Ok {
+                verb: request.body.verb().name(),
+                index: None,
+            };
+            self.write(request.capability.name(), body, false, out)
+        }
+    }
+
     fn servo_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
         let Some(servos) = self.servos.as_mut() else {
             return Answer::default();
@@ -1671,7 +1797,10 @@ impl<
             | RequestBody::Poll { .. }
             | RequestBody::Opts { .. }
             | RequestBody::ParamSet { .. }
-            | RequestBody::ParamReset { .. } => {
+            | RequestBody::ParamReset { .. }
+            | RequestBody::Status
+            | RequestBody::On
+            | RequestBody::Off => {
                 unreachable!("answered before writes")
             }
         };

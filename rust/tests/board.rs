@@ -6,7 +6,7 @@ use capabilities::{
     CommandRecord, ErrorReason, FlagCapabilities, Index, LightHandler, LightModeTarget, LightRecord,
     LightState, MAX_REPLY_LENGTH, MoveEasing, ParamHandler, ParamRecord, ParamType, ServoHandler, ServoMove,
     ServoRecord, ServoSetting, ServoState, SystemHandler, TelemHandler, TelemRecord, TelemType,
-    check_checksum, move_duration_ms, percent_to_us,
+    WifiApHandler, WifiApState, WifiApStatus, check_checksum, move_duration_ms, percent_to_us,
 };
 
 struct FakeServo {
@@ -148,8 +148,9 @@ fn ask<
     A: AxisHandler,
     T: TelemHandler,
     P: ParamHandler,
+    W: WifiApHandler,
 >(
-    board: &mut Board<'_, S, C, Y, L, A, T, P>,
+    board: &mut Board<'_, S, C, Y, L, A, T, P, W>,
     request: &str,
     from: u8,
 ) -> String {
@@ -902,6 +903,109 @@ fn telem_and_params() {
     let calls = board.params().unwrap().calls;
     assert_eq!(ask(&mut board, "CAPI,BOARDA,PARAM,RESET,*", 1), "-");
     assert_eq!(board.params().unwrap().calls, calls);
+}
+
+struct FakeWifiAp {
+    enabled: bool,
+    calls: usize,
+}
+
+impl WifiApHandler for FakeWifiAp {
+    fn wifi_ap_status(&self) -> WifiApStatus<'_> {
+        WifiApStatus {
+            state: if self.enabled {
+                WifiApState::On
+            } else {
+                WifiApState::Off
+            },
+            ssid: "BoardA-AP",
+            ip: if self.enabled { "192.168.4.1" } else { "" },
+        }
+    }
+    fn set_wifi_ap_enabled(&mut self, enabled: bool) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.enabled = enabled;
+        Ok(())
+    }
+}
+
+struct ReadOnlyWifiAp;
+
+impl WifiApHandler for ReadOnlyWifiAp {
+    fn wifi_ap_status(&self) -> WifiApStatus<'_> {
+        WifiApStatus {
+            state: WifiApState::On,
+            ssid: "ReadOnlyAP",
+            ip: "192.168.4.1",
+        }
+    }
+}
+
+#[test]
+fn wifi_ap() {
+    let flag_desc = BoardDescription {
+        flags: FlagCapabilities {
+            wifi_ap: true,
+            ..FlagCapabilities::default()
+        },
+        ..description("")
+    };
+    let mut flag_only = Board::new(flag_desc, 3);
+    assert_eq!(
+        ask(&mut flag_only, "CAPI,BOARDA,CAPS?", 0),
+        "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,3,0,Board A|\
+         CAPI,BOARDA,CAPS,CAP,WIFIAP,1|CAPI,BOARDA,CAPS,END"
+    );
+    assert_eq!(
+        ask(&mut flag_only, "CAPI,BOARDA,WIFIAP,STATUS?", 0),
+        "CAPI,BOARDA,WIFIAP,ERR,STATUS?,-,unknown"
+    );
+
+    let desc = BoardDescription {
+        flags: FlagCapabilities {
+            ota: true,
+            wifi_ap: true,
+            ..FlagCapabilities::default()
+        },
+        ..description("")
+    };
+    let mut board = Board::new(desc, 3).with_wifi_ap(FakeWifiAp {
+        enabled: false,
+        calls: 0,
+    });
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CAPS?", 0),
+        "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,3,0,Board A|\
+         CAPI,BOARDA,CAPS,CAP,WIFIAP,2|CAPI,BOARDA,CAPS,CAP,OTA,1|CAPI,BOARDA,CAPS,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,WIFIAP,STATUS?", 0),
+        "CAPI,BOARDA,WIFIAP,STAT,off,BoardA-AP,|CAPI,BOARDA,WIFIAP,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,WIFIAP,ON", 0),
+        "CAPI,BOARDA,WIFIAP,OK,ON,-"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,WIFIAP,STATUS?", 0),
+        "CAPI,BOARDA,WIFIAP,STAT,on,BoardA-AP,192.168.4.1|CAPI,BOARDA,WIFIAP,END"
+    );
+    assert_eq!(board.config_rev(), 3);
+    assert!(!board.dirty());
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,WIFIAP,OFF", 0),
+        "CAPI,BOARDA,WIFIAP,OK,OFF,-"
+    );
+    assert!(!board.wifi_ap().unwrap().enabled);
+    let calls = board.wifi_ap().unwrap().calls;
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,WIFIAP,ON", 1), "-");
+    assert_eq!(board.wifi_ap().unwrap().calls, calls);
+
+    let mut ro = Board::new(desc, 3).with_wifi_ap(ReadOnlyWifiAp);
+    assert_eq!(
+        ask(&mut ro, "CAPI,BOARDA,WIFIAP,OFF", 0),
+        "CAPI,BOARDA,WIFIAP,ERR,OFF,-,readonly"
+    );
 }
 
 #[test]

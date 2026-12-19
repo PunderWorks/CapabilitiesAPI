@@ -5,8 +5,8 @@
 use capabilities::{
     ArgType, AxisState, AxisUnit, CapabilitySet, Index, LightModeTarget, LightState, MAX_REPLY_LENGTH,
     MAX_REQUEST_LENGTH, MoveEasing, MoveTarget, ParamType, ParsedRequest, Reply, ReplyBody, Request,
-    RequestBody, RequestError, ServoSetting, ServoState, TelemType, check_checksum, format_reply,
-    format_request, parse_reply, parse_request, write_checksum,
+    RequestBody, RequestError, ServoSetting, ServoState, TelemType, WifiApState, check_checksum,
+    format_reply, format_request, parse_reply, parse_request, write_checksum,
 };
 use serde_json::Value;
 
@@ -19,6 +19,7 @@ const CAPABILITIES: CapabilitySet = CapabilitySet {
     axis: true,
     telem: true,
     param: true,
+    wifi_ap: true,
 };
 
 /// The `key=value;...` form, sorted, that the C++ test compares too: a nested
@@ -299,6 +300,11 @@ fn render_reply(reply: &Reply) -> String {
             items.raw("o", opt.option_index);
             items.raw("value", opt.value);
         }
+        ReplyBody::WifiApStatus(status) => {
+            items.raw("state", status.state.name().unwrap_or("unknown"));
+            items.raw("ssid", status.ssid);
+            items.raw("ip", status.ip);
+        }
         ReplyBody::LightMode(mode) => {
             items.raw("n", mode.zone_index);
             items.raw("m", mode.mode_index);
@@ -411,6 +417,7 @@ fn replies() {
                 || matches!(reply.body, ReplyBody::Axis(axis) if axis.unit == AxisUnit::Unknown || axis.state == AxisState::Unknown)
                 || matches!(reply.body, ReplyBody::Telem(telem) if telem.telem_type == TelemType::Unknown)
                 || matches!(reply.body, ReplyBody::Param(param) if param.param_type == ParamType::Unknown)
+                || matches!(reply.body, ReplyBody::WifiApStatus(status) if status.state == WifiApState::Unknown)
             {
                 let mut buffer = [0u8; MAX_REPLY_LENGTH];
                 assert_eq!(format_reply(&reply, &mut buffer), None, "{where_}");

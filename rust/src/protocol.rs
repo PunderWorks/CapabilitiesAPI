@@ -50,6 +50,10 @@ pub const MAX_TELEM_UNIT_LENGTH: usize = 8;
 pub const MAX_TELEM_VALUE_LENGTH: usize = 24;
 /// A `PARAM,REC`/`OPT`/`SET` value string.
 pub const MAX_PARAM_VALUE_LENGTH: usize = 16;
+/// A `WIFIAP,STAT` SSID.
+pub const MAX_WIFI_AP_SSID_LENGTH: usize = 32;
+/// A `WIFIAP,STAT` IP address.
+pub const MAX_WIFI_AP_IP_LENGTH: usize = 39;
 /// The highest item index.
 pub const MAX_INDEX: u8 = 254;
 
@@ -131,6 +135,12 @@ named! {
         Poll = "POLL?",
         /// List allowed option values for an enum parameter.
         Opts = "OPTS?",
+        /// Query Wi-Fi AP runtime status.
+        Status = "STATUS?",
+        /// Enable Wi-Fi AP at runtime.
+        On = "ON",
+        /// Disable Wi-Fi AP at runtime.
+        Off = "OFF",
     }
 }
 
@@ -163,6 +173,8 @@ named! {
         Val = "VAL",
         /// One allowed option value for an enum parameter.
         Opt = "OPT",
+        /// Runtime Wi-Fi AP status.
+        Stat = "STAT",
     }
 }
 
@@ -203,6 +215,8 @@ pub enum Capability {
     Telem,
     /// `PARAM`: typed remote configuration parameters.
     Param,
+    /// `WIFIAP`: Wi-Fi AP status and runtime ON/OFF control.
+    WifiAp,
 }
 
 impl Capability {
@@ -218,6 +232,7 @@ impl Capability {
             Capability::Axis => "AXIS",
             Capability::Telem => "TELEM",
             Capability::Param => "PARAM",
+            Capability::WifiAp => "WIFIAP",
         }
     }
 
@@ -234,6 +249,7 @@ impl Capability {
             "AXIS" => Some(Capability::Axis),
             "TELEM" => Some(Capability::Telem),
             "PARAM" => Some(Capability::Param),
+            "WIFIAP" => Some(Capability::WifiAp),
             _ => None,
         }
     }
@@ -257,6 +273,8 @@ pub struct CapabilitySet {
     pub telem: bool,
     /// It answers PARAM requests.
     pub param: bool,
+    /// It answers WIFIAP requests.
+    pub wifi_ap: bool,
 }
 
 impl CapabilitySet {
@@ -272,6 +290,7 @@ impl CapabilitySet {
             Capability::Axis => self.axis,
             Capability::Telem => self.telem,
             Capability::Param => self.param,
+            Capability::WifiAp => self.wifi_ap,
         }
     }
 }
@@ -607,6 +626,41 @@ impl ParamType {
     }
 }
 
+/// Runtime state of a board's Wi-Fi access point (`WIFIAP` v2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WifiApState {
+    /// Access point is disabled.
+    #[default]
+    Off,
+    /// Access point is enabled.
+    On,
+    /// A state this crate doesn't know, read from a newer board. It can't be
+    /// written.
+    Unknown,
+}
+
+impl WifiApState {
+    /// The name on the wire, or `None` for `Unknown`.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self {
+            WifiApState::Off => Some("off"),
+            WifiApState::On => Some("on"),
+            WifiApState::Unknown => None,
+        }
+    }
+
+    /// The state with this wire name. Unknown names read as `Unknown`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "off" => WifiApState::Off,
+            "on" => WifiApState::On,
+            _ => WifiApState::Unknown,
+        }
+    }
+}
+
 named! {
     /// Why a request couldn't be carried out.
     ErrorReason {
@@ -662,9 +716,15 @@ mod tests {
             Capability::Axis,
             Capability::Telem,
             Capability::Param,
+            Capability::WifiAp,
         ] {
             assert_eq!(Capability::from_name(capability.name()), Some(capability));
         }
+        for state in [WifiApState::Off, WifiApState::On] {
+            assert_eq!(WifiApState::from_name(state.name().unwrap()), state);
+        }
+        assert_eq!(WifiApState::Unknown.name(), None);
+        assert_eq!(WifiApState::from_name("starting"), WifiApState::Unknown);
         for t in [TelemType::Int, TelemType::Dec, TelemType::Bool, TelemType::Str] {
             assert_eq!(TelemType::from_name(t.name().unwrap()), t);
         }
@@ -745,6 +805,7 @@ mod tests {
         assert!(!servo.contains(Capability::Axis));
         assert!(!servo.contains(Capability::Telem));
         assert!(!servo.contains(Capability::Param));
+        assert!(!servo.contains(Capability::WifiAp));
         assert!(!servo.contains(Capability::Caps));
         assert!(
             CapabilitySet {
@@ -787,6 +848,13 @@ mod tests {
                 ..CapabilitySet::default()
             }
             .contains(Capability::Param)
+        );
+        assert!(
+            CapabilitySet {
+                wifi_ap: true,
+                ..CapabilitySet::default()
+            }
+            .contains(Capability::WifiAp)
         );
     }
 }

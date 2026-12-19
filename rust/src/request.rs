@@ -224,6 +224,12 @@ pub enum RequestBody<'a> {
         /// The parameter, or all of them.
         index: Index,
     },
+    /// `WIFIAP,STATUS?`: query runtime Wi-Fi AP status.
+    Status,
+    /// `WIFIAP,ON`: enable the `SoftAP` at runtime.
+    On,
+    /// `WIFIAP,OFF`: disable the `SoftAP` at runtime.
+    Off,
 }
 
 impl RequestBody<'_> {
@@ -252,6 +258,9 @@ impl RequestBody<'_> {
             RequestBody::AxisVel { .. } => Verb::Vel,
             RequestBody::Poll { .. } => Verb::Poll,
             RequestBody::Opts { .. } => Verb::Opts,
+            RequestBody::Status => Verb::Status,
+            RequestBody::On => Verb::On,
+            RequestBody::Off => Verb::Off,
         }
     }
 
@@ -545,6 +554,15 @@ fn read_sys<'a>(verb: Verb) -> Result<RequestBody<'a>, ErrorReason> {
     }
 }
 
+fn read_wifi_ap<'a>(verb: Verb) -> Result<RequestBody<'a>, ErrorReason> {
+    match verb {
+        Verb::Status => Ok(RequestBody::Status),
+        Verb::On => Ok(RequestBody::On),
+        Verb::Off => Ok(RequestBody::Off),
+        _ => Err(ErrorReason::Unknown),
+    }
+}
+
 fn read_signed(text: Option<&str>, min: i32, max: i32) -> Result<i32, ErrorReason> {
     parse_signed_decimal(text.ok_or(ErrorReason::Syntax)?, min, max).map_err(number_reason)
 }
@@ -710,6 +728,7 @@ pub fn parse_request<'a>(line: &'a [u8], board_id: &str, capabilities: Capabilit
         Some(verb) if capability == Capability::Axis => read_axis(verb, &mut fields, &mut error.index),
         Some(verb) if capability == Capability::Telem => read_telem(verb, &mut fields, &mut error.index),
         Some(verb) if capability == Capability::Param => read_param(verb, &mut fields, &mut error.index),
+        Some(verb) if capability == Capability::WifiAp => read_wifi_ap(verb),
         Some(verb) if capability == Capability::Sys => read_sys(verb),
         Some(Verb::List) => read_list(&mut fields, &mut error.index),
         _ => Err(ErrorReason::Unknown),
@@ -936,6 +955,14 @@ pub fn format_request(request: &Request, buffer: &mut [u8]) -> Option<usize> {
         line.field(body.verb().name());
         return line.finish();
     }
+    if request.capability == Capability::WifiAp {
+        if !matches!(body, RequestBody::Status | RequestBody::On | RequestBody::Off) {
+            return None;
+        }
+        line.field(request.capability.name());
+        line.field(body.verb().name());
+        return line.finish();
+    }
     if request.capability == Capability::Light
         && !matches!(
             body,
@@ -997,6 +1024,7 @@ mod tests {
         axis: true,
         telem: true,
         param: true,
+        wifi_ap: true,
     };
 
     fn format(request: &Request) -> Option<String> {

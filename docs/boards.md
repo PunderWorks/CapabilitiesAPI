@@ -53,3 +53,13 @@ boards, ids and wiring are documented in that droid's own repos, not here.
 
   Copies on two paths can arrive out of order, and a late copy of an older write undoes a newer
   one.
+
+## Wi-Fi AP control (`WIFIAP` v2)
+
+- **Shared Wi-Fi links (e.g. WCB ESP-NOW mesh):** `OFF` must stop only the SoftAP (`WIFI_STA`)
+  rather than powering down the Wi-Fi radio completely; otherwise the board drops off the mesh and
+  cannot be re-enabled remotely. `ON` must coexist on the mesh channel (`WIFI_AP_STA`).
+- **Wired serial or CAN boards:** may power down the Wi-Fi radio completely on `OFF`.
+- **Runtime-only:** toggling `ON`/`OFF` must not persist to flash or change the board's boot
+  default, and must not bump `config_rev` or set `dirty`. After a reboot (such as after an OTA
+  firmware update), the board returns to its boot default.

@@ -192,9 +192,15 @@ bool supports(Capability capability, uint8_t capabilities) {
       return (capabilities & kTelemCapability) != 0;
     case Capability::kParam:
       return (capabilities & kParamCapability) != 0;
+    case Capability::kWifiAp:
+      return (capabilities & kWifiApCapability) != 0;
     default:
       return false;
   }
+}
+
+bool isWifiApVerb(Verb verb) {
+  return verb == Verb::kStatus || verb == Verb::kOn || verb == Verb::kOff;
 }
 
 RequestStatus readTelem(FieldReader& fields, Request& request) {
@@ -389,6 +395,9 @@ RequestStatus parseRequest(const char* line, size_t size, const char* boardId,
   if (request.capability == Capability::kAxis) return readAxis(fields, request);
   if (request.capability == Capability::kTelem) return readTelem(fields, request);
   if (request.capability == Capability::kParam) return readParam(fields, request);
+  if (request.capability == Capability::kWifiAp) {
+    return isWifiApVerb(request.verb) ? RequestStatus::kOk : fail(request, ErrorReason::kUnknown);
+  }
   if (request.capability == Capability::kSys) {
     return isSysVerb(request.verb) ? RequestStatus::kOk : fail(request, ErrorReason::kUnknown);
   }
@@ -417,6 +426,12 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
 
   if (request.capability == Capability::kSys) {
     if (!isSysVerb(request.verb) || request.hasIndex) return 0;
+    line.field(capabilityName(request.capability));
+    line.field(verbName(request.verb));
+    return line.finish();
+  }
+  if (request.capability == Capability::kWifiAp) {
+    if (!isWifiApVerb(request.verb) || request.hasIndex) return 0;
     line.field(capabilityName(request.capability));
     line.field(verbName(request.verb));
     return line.finish();

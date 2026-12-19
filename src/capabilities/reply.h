@@ -141,6 +141,13 @@ struct ParamOptionRecord {
   Span value;
 };
 
+// Runtime Wi-Fi AP status, from a WIFIAP,STAT line.
+struct WifiApStatus {
+  WifiApState state;
+  Span ssid;
+  Span ip;
+};
+
 // One capability a board supports, from a CAP line.
 struct CapabilityEntry {
   Span name;
@@ -180,6 +187,7 @@ struct Reply {
   TelemValRecord telemVal;  // VAL of TELEM
   ParamRecord param;      // REC of PARAM
   ParamOptionRecord paramOpt;  // OPT of PARAM
+  WifiApStatus wifiAp;    // STAT of WIFIAP
 
   Span verb;           // OK, ERR: the request's verb, as it was received
   ErrorReason reason;  // ERR

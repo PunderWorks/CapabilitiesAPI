@@ -266,6 +266,18 @@ void test_worst_case_lengths(void) {
   paramOpt.paramOpt.optionIndex = 254;
   paramOpt.paramOpt.value = repeat('V', kMaxParamValueLength);
   TEST_ASSERT_EQUAL(49, formatReply(paramOpt, line, sizeof(line)));
+
+  Request wifiStatus = Request();
+  wifiStatus.board = S("BOARDA");
+  wifiStatus.capability = Capability::kWifiAp;
+  wifiStatus.verb = Verb::kStatus;
+  TEST_ASSERT_EQUAL(29, formatRequest(wifiStatus, line, sizeof(line)));
+
+  Reply wifiStat = baseReply(Capability::kWifiAp, ReplyKind::kStat);
+  wifiStat.wifiAp.state = WifiApState::kOff;
+  wifiStat.wifiAp.ssid = repeat('S', kMaxWifiApSsidLength);
+  wifiStat.wifiAp.ip = repeat('9', kMaxWifiApIpLength);
+  TEST_ASSERT_EQUAL(103, formatReply(wifiStat, line, sizeof(line)));
   // Too long, with a space, lowercase flag, or not on CAPS: not written.
   prefix.flags = S("i");
   TEST_ASSERT_EQUAL(0, formatReply(prefix, line, sizeof(line)));
@@ -512,6 +524,19 @@ void test_format_request_refusals(void) {
   TEST_ASSERT_EQUAL(0, formatRequest(param, line, sizeof(line)));
   param.text = repeat('V', kMaxParamValueLength + 1);
   TEST_ASSERT_EQUAL(0, formatRequest(param, line, sizeof(line)));
+
+  Request wifi = Request();
+  wifi.board = S("BOARDA");
+  wifi.capability = Capability::kWifiAp;
+  wifi.verb = Verb::kList;
+  TEST_ASSERT_EQUAL(0, formatRequest(wifi, line, sizeof(line)));
+  wifi.verb = Verb::kOn;
+  wifi.hasIndex = true;
+  TEST_ASSERT_EQUAL(0, formatRequest(wifi, line, sizeof(line)));
+  wifi.hasIndex = false;
+  TEST_ASSERT_NOT_EQUAL(0, formatRequest(wifi, line, sizeof(line)));
+  wifi.board = S("*");
+  TEST_ASSERT_EQUAL(0, formatRequest(wifi, line, sizeof(line)));
 }
 
 bool parseLine(const char* body, Reply& reply) {
@@ -658,6 +683,12 @@ void test_format_reply_refusals(void) {
   Reply opt = baseReply(Capability::kParam, ReplyKind::kOpt);
   opt.paramOpt.value = S("");
   TEST_ASSERT_EQUAL(0, formatReply(opt, line, sizeof(line)));
+  Reply stat = baseReply(Capability::kWifiAp, ReplyKind::kStat);
+  stat.wifiAp.state = WifiApState::kUnknown;
+  TEST_ASSERT_EQUAL(0, formatReply(stat, line, sizeof(line)));
+  stat.wifiAp.state = WifiApState::kOn;
+  stat.wifiAp.ssid = repeat('S', kMaxWifiApSsidLength + 1);
+  TEST_ASSERT_EQUAL(0, formatReply(stat, line, sizeof(line)));
 
   Reply err = baseReply(Capability::kServo, ReplyKind::kError);
   err.verb = S("MOVE");

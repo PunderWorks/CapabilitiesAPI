@@ -271,6 +271,19 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
   Keeping `PARAM` option strings behind `OPTS?,<n>` and `TELEM` polling behind `POLL?` keeps
   lines compact on low-bandwidth serial/mesh links.
 
+### Wi-Fi AP status and runtime control (`WIFIAP` v2)
+
+- **Decision:** keep `WIFIAP` v1 (`CAP,WIFIAP,1`) as a flag-only declaration for existing boards,
+  and report `CAP,WIFIAP,2` when a board attaches a `WifiApHandler` providing `STATUS?`, `ON`, and
+  `OFF` (suppressing the v1 flag line so `WIFIAP` is never listed twice).
+- **Why:** controllers such as Amidala's Network page need to tell at discovery time whether a
+  board merely advertises Wi-Fi AP capability or supports querying `state`/`ssid`/`ip` and toggling
+  the SoftAP to reduce 2.4 GHz RF noise. Terminating `STATUS?` with `END` fits `CapiClient`'s
+  existing completion rules without adding another single-line special case besides `WHO?`/`HERE`.
+- **Runtime-only:** `ON` and `OFF` change only the live SoftAP state with no auto-off timer, do not
+  persist to flash or alter the board's boot default, and do not bump `config_rev` or set `dirty`.
+  Boards that only expose read-only status refuse `ON`/`OFF` with `readonly`.
+
 ### How the definition is written
 
 - **The definition:** a prose spec ([model.md](model.md), [serial.md](serial.md)) and shared test
