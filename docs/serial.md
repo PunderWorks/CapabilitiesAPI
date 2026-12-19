@@ -18,7 +18,9 @@ of this spec: every implementation must pass them.
 - **Fields:** separated by `,`. A field may be empty. No field contains a `,`, except the text
   field of a DESC line (below).
 - **Integers:** decimal without a sign or leading zeros (`0` itself is fine), except
-  `legacy_mask` and `MOVES`'s `<hexmask>`, which are uppercase hex without `0x`.
+  `legacy_mask` and `MOVES`'s `<hexmask>`, which are uppercase hex without `0x`, and explicitly
+  signed fields (such as `CMD,ARG` `min`/`max`), which allow an optional leading `-` (never `+` or
+  `-0`).
 - **Unknown lines:** any line that doesn't start with `CAPI,` is not part of this protocol, and both
   sides ignore it. Boards print status text on the same port, and other commands share the link.
 
@@ -56,7 +58,7 @@ CAPI,<board>,<CAP>,<VERB or KIND>[,<fields>...]
 | Field | Meaning |
 |---|---|
 | `CAPI` | The prefix, for "Capabilities API". Four letters and a comma make a clash with another firmware's commands unlikely, and it doesn't collide with the common droid command prefixes `:` `*` `@` `$` `#` `~`. A board whose own commands already start with `CAPI,` can't use this protocol on that port |
-| `board` | The board's id ([model.md](model.md#board-id)). In a request, `*` means every board, and is allowed only for the roll call (`WHO?`) |
+| `board` | The board's id ([model.md](model.md#board-id)). In a request, `*` means every board, and is allowed only for the roll call (`WHO?`) and silent broadcast emergency stop (`CAPI,*,SYS,STOP`) |
 | `CAP` | The capability, e.g. `SERVO`, or `CAPS` for the roll call and discovery |
 | `VERB` / `KIND` | In a request, what to do. In a reply, what kind of record the line is |
 
@@ -69,7 +71,7 @@ capability.
 - A board ignores a request longer than 63 characters. It can't be sure what the request said, so
   it doesn't answer.
 - A board ignores a request whose checksum is wrong, for the same reason.
-- A board ignores a request to `*` other than the roll call.
+- A board ignores a request to `*` other than the roll call (`WHO?`) or silent broadcast `CAPI,*,SYS,STOP`.
 - A board answers every request addressed to it, and the roll call, with the reply lines below.
 - A board answers a capability or verb it doesn't support with `ERR` and the reason `unknown`.
 - A board sends a reply back on the path its request arrived on.
@@ -258,12 +260,14 @@ CAPI,<board>,CAPS?
 CAPI,<board>,CAPS,HDR,<protocol>,<board_type>,<firmware>,<firmware_date>,<config_rev>,<dirty 0|1>,<name>
 CAPI,<board>,CAPS,DESC,<description>                      (optional)
 CAPI,<board>,CAPS,CAP,<name>,<version>[,<count>]          (one per capability)
-CAPI,<board>,CAPS,PREFIX,<prefix>                          (one per command prefix, optional)
+CAPI,<board>,CAPS,PREFIX,<prefix>[,<flags>]                (one per command prefix, optional)
 CAPI,<board>,CAPS,END
 ```
 
 `PREFIX` came after the first release of protocol 1. A reader that predates it ignores those lines,
-as it does any kind it doesn't know.
+as it does any kind it doesn't know. Up to 16 `PREFIX` lines are allowed, each 1–16 printable
+characters without `,` or space, with optional uppercase flags (`I` case-insensitive, `W`
+whole-word/token boundary; formatters omit empty flags).
 
 **Example:**
 ```
@@ -349,13 +353,30 @@ CAPI,<b>,SERVO,REC,<n>,<channel>,<group>,<legacy_mask>,<flags>,<closed_us>,<open
 
 | Request | Reply |
 |---|---|
-| `CAPI,<b>,CMD,LIST?` | For each command, a REC line and, if it has a description, a DESC line. Then `END` |
+| `CAPI,<b>,CMD,LIST?` | For each command, a `REC` line, zero or more `ARG` lines, and if it has a description, a `DESC` line. Then `END` |
 | `CAPI,<b>,CMD,LIST?,<n>` | The same for command `n` |
 
 ```
-CAPI,<b>,CMD,REC,<n>,<duration_ms or empty>,<command>
+CAPI,<b>,CMD,REC,<n>,<duration_ms or empty>,<command>[,<group>[,<flags>]]
+CAPI,<b>,CMD,ARG,<n>,<a>,<name>,<type>,<flags>,<min>,<max>,<default>,<detail>
 CAPI,<b>,CMD,DESC,<n>,<description>
 ```
+
+Formatters omit trailing empty `group` and `flags` on `CMD,REC` so existing lines stay unchanged.
+`ARG` lines describe parameterized template placeholders (`{name}`) and are ignored by older
+readers. `min` and `max` are optional signed 32-bit decimal integers.
+
+## SYS (version 1)
+
+| Request | Reply |
+|---|---|
+| `CAPI,<b>,SYS,STOP` | `OK,STOP,-` or `ERR,STOP,-,<reason>` |
+| `CAPI,*,SYS,STOP` | None (silent broadcast; runs on every board supporting `SYS`) |
+| `CAPI,<b>,SYS,SAVE` | `OK,SAVE,-` or `ERR,SAVE,-,<reason>` (clears `dirty` on success) |
+| `CAPI,<b>,SYS,RESET` | `OK,RESET,-` or `ERR,RESET,-,<reason>` (bumps `config_rev` and sets `dirty` on success) |
+| `CAPI,<b>,SYS,REBOOT` | `OK,REBOOT,-` or `ERR,REBOOT,-,<reason>` (reboots after replying) |
+
+All `SYS` verbs are writes and run only at CAN `index` 0. Unsupported verbs return `unknown`.
 
 ## Worst-case lengths
 
@@ -370,9 +391,10 @@ With every field at its limit, the longest board id (6 characters) and the check
 | `CAPS,HERE` reply, 4-character nonce | 108 | 179 |
 | `CAPS,HDR` reply | 121 | 179 |
 | `SERVO,REC` reply, with all 26 flag letters | 154 | 179 |
-| `CMD,REC` reply | 96 | 179 |
+| `CMD,REC` reply, with `group` and 26 flag letters | 152 | 179 |
+| `CMD,ARG` reply, with 26 flag letters, full signed bounds, default and detail | 176 | 179 |
 | `DESC` reply with `n` | 156 | 179 |
-| `CAPS,PREFIX` reply | 35 | 179 |
+| `CAPS,PREFIX` reply, 16-char prefix and 26 flag letters | 70 | 179 |
 
 The C++ implementation's tests check each of these against the limit.
 
@@ -411,7 +433,7 @@ request is then 64 bytes, and a full reply 180 bytes (26 frames).
     on demand, so it keeps no state between calls.
   - Lines are built when asked for, so a `state` read on page 3 is the state at that moment.
 - **Writes run once:**
-  - A write (SET, SAVE, RESET, MOVE, MOVES, HOME, RELAX) always has a one-line reply, so a client never
+  - A write (SET, SAVE, RESET, MOVE, MOVES, HOME, RELAX, STOP, REBOOT) always has a one-line reply (or none for broadcast `CAPI,*,SYS,STOP`), so a client never
     asks for it at a later index.
   - A board carries out a write only at index 0, and answers a write at any other index with an
     empty line, without carrying it out.

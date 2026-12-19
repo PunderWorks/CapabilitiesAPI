@@ -34,10 +34,16 @@ pub const MAX_GROUP_LENGTH: usize = 28;
 pub const MAX_LABEL_LENGTH: usize = 24;
 /// A CMD record's command.
 pub const MAX_COMMAND_LENGTH: usize = 63;
-/// A command prefix: 1-8 characters.
-pub const MAX_PREFIX_LENGTH: usize = 8;
+/// A command prefix: 1-16 characters.
+pub const MAX_PREFIX_LENGTH: usize = 16;
 /// The most command prefixes a board declares.
-pub const MAX_PREFIXES: usize = 8;
+pub const MAX_PREFIXES: usize = 16;
+/// A key or argument name: 1-16 characters.
+pub const MAX_KEY_LENGTH: usize = 16;
+/// A `CMD,ARG` default value.
+pub const MAX_ARG_DEFAULT_LENGTH: usize = 24;
+/// A `CMD,ARG` detail field (`|`-separated choices or unit).
+pub const MAX_ARG_DETAIL_LENGTH: usize = 48;
 /// The highest item index.
 pub const MAX_INDEX: u8 = 254;
 
@@ -97,6 +103,10 @@ named! {
         Home = "HOME",
         /// Stop holding servos.
         Relax = "RELAX",
+        /// Board-level emergency stop.
+        Stop = "STOP",
+        /// Reboot the board.
+        Reboot = "REBOOT",
     }
 }
 
@@ -121,6 +131,8 @@ named! {
         End = "END",
         /// One command prefix the board acts on, in discovery.
         Prefix = "PREFIX",
+        /// One parameter descriptor for a template command.
+        Arg = "ARG",
     }
 }
 
@@ -151,6 +163,8 @@ pub enum Capability {
     Servo,
     /// `CMD`.
     Cmd,
+    /// `SYS`: board-level control.
+    Sys,
 }
 
 impl Capability {
@@ -161,6 +175,7 @@ impl Capability {
             Capability::Caps => "CAPS",
             Capability::Servo => "SERVO",
             Capability::Cmd => "CMD",
+            Capability::Sys => "SYS",
         }
     }
 
@@ -172,6 +187,7 @@ impl Capability {
             "CAPS" => Some(Capability::Caps),
             "SERVO" => Some(Capability::Servo),
             "CMD" => Some(Capability::Cmd),
+            "SYS" => Some(Capability::Sys),
             _ => None,
         }
     }
@@ -184,6 +200,8 @@ pub struct CapabilitySet {
     pub servo: bool,
     /// It answers CMD requests.
     pub cmd: bool,
+    /// It answers SYS requests.
+    pub sys: bool,
 }
 
 impl CapabilitySet {
@@ -194,6 +212,7 @@ impl CapabilitySet {
             Capability::Caps => false,
             Capability::Servo => self.servo,
             Capability::Cmd => self.cmd,
+            Capability::Sys => self.sys,
         }
     }
 }
@@ -259,6 +278,53 @@ named! {
     }
 }
 
+/// Parameter type for `CMD,ARG`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ArgType {
+    /// Signed integer.
+    #[default]
+    Int,
+    /// Boolean.
+    Bool,
+    /// Enumerated choices separated by `|`.
+    Enum,
+    /// RGB hex color.
+    Rgb,
+    /// Free text string.
+    Str,
+    /// A type this crate doesn't know, read from a newer board. It can't be
+    /// written.
+    Unknown,
+}
+
+impl ArgType {
+    /// The name on the wire, or `None` for `Unknown`.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self {
+            ArgType::Int => Some("int"),
+            ArgType::Bool => Some("bool"),
+            ArgType::Enum => Some("enum"),
+            ArgType::Rgb => Some("rgb"),
+            ArgType::Str => Some("str"),
+            ArgType::Unknown => None,
+        }
+    }
+
+    /// The type with this wire name. Unknown names read as `Unknown`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "int" => ArgType::Int,
+            "bool" => ArgType::Bool,
+            "enum" => ArgType::Enum,
+            "rgb" => ArgType::Rgb,
+            "str" => ArgType::Str,
+            _ => ArgType::Unknown,
+        }
+    }
+}
+
 named! {
     /// Why a request couldn't be carried out.
     ErrorReason {
@@ -278,6 +344,8 @@ named! {
         Storage = "storage",
         /// The board's own stop or emergency stop is holding motion.
         Stopped = "stopped",
+        /// A safety interlock prevented the action.
+        Interlock = "interlock",
     }
 }
 
@@ -303,9 +371,26 @@ mod tests {
         assert_eq!(MoveEasing::from_name("o"), None);
         assert_eq!(MoveEasing::from_name("X"), None);
         assert_eq!(Verb::from_name("MOVES"), Some(Verb::Moves));
-        for capability in [Capability::Caps, Capability::Servo, Capability::Cmd] {
+        for capability in [
+            Capability::Caps,
+            Capability::Servo,
+            Capability::Cmd,
+            Capability::Sys,
+        ] {
             assert_eq!(Capability::from_name(capability.name()), Some(capability));
         }
+        for arg_type in [
+            ArgType::Int,
+            ArgType::Bool,
+            ArgType::Enum,
+            ArgType::Rgb,
+            ArgType::Str,
+        ] {
+            assert_eq!(ArgType::from_name(arg_type.name().unwrap()), arg_type);
+        }
+        assert_eq!(ArgType::Unknown.name(), None);
+        assert_eq!(ArgType::from_name("custom"), ArgType::Unknown);
+        assert_eq!(ErrorReason::from_name("interlock"), Some(ErrorReason::Interlock));
         for state in [
             ServoState::Idle,
             ServoState::Moving,
@@ -328,16 +413,26 @@ mod tests {
         let servo = CapabilitySet {
             servo: true,
             cmd: false,
+            sys: false,
         };
         assert!(servo.contains(Capability::Servo));
         assert!(!servo.contains(Capability::Cmd));
+        assert!(!servo.contains(Capability::Sys));
         assert!(!servo.contains(Capability::Caps));
         assert!(
             CapabilitySet {
                 servo: false,
-                cmd: true
+                cmd: true,
+                sys: false,
             }
             .contains(Capability::Cmd)
+        );
+        assert!(
+            CapabilitySet {
+                sys: true,
+                ..CapabilitySet::default()
+            }
+            .contains(Capability::Sys)
         );
     }
 }

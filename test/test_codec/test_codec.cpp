@@ -137,6 +137,23 @@ void test_worst_case_lengths(void) {
   command.command.durationMs = 65535;
   command.command.command = repeat('C', kMaxCommandLength);
   TEST_ASSERT_EQUAL(96, formatReply(command, line, sizeof(line)));
+  command.command.group = repeat('G', kMaxGroupLength);
+  command.command.flags = S("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  TEST_ASSERT_EQUAL(152, formatReply(command, line, sizeof(line)));
+
+  Reply arg = baseReply(Capability::kCmd, ReplyKind::kArg);
+  arg.arg.commandIndex = 254;
+  arg.arg.argIndex = 254;
+  arg.arg.name = repeat('N', kMaxKeyLength);
+  arg.arg.type = ArgType::kEnum;
+  arg.arg.flags = S("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  arg.arg.hasMin = true;
+  arg.arg.min = static_cast<int32_t>(-2147483647L - 1L);
+  arg.arg.hasMax = true;
+  arg.arg.max = 2147483647L;
+  arg.arg.defaultValue = repeat('D', kMaxArgDefaultLength);
+  arg.arg.detail = repeat('E', kMaxArgDetailLength);
+  TEST_ASSERT_EQUAL(176, formatReply(arg, line, sizeof(line)));
 
   Reply description = baseReply(Capability::kCmd, ReplyKind::kDescription);
   description.hasIndex = true;
@@ -146,8 +163,12 @@ void test_worst_case_lengths(void) {
 
   Reply prefix = baseReply(Capability::kCaps, ReplyKind::kPrefix);
   prefix.text = repeat('P', kMaxPrefixLength);
-  TEST_ASSERT_EQUAL(35, formatReply(prefix, line, sizeof(line)));
-  // Too long, with a space, or not on CAPS: not written.
+  prefix.flags = S("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  TEST_ASSERT_EQUAL(70, formatReply(prefix, line, sizeof(line)));
+  // Too long, with a space, lowercase flag, or not on CAPS: not written.
+  prefix.flags = S("i");
+  TEST_ASSERT_EQUAL(0, formatReply(prefix, line, sizeof(line)));
+  prefix.flags = Span();
   prefix.text = repeat('P', kMaxPrefixLength + 1);
   TEST_ASSERT_EQUAL(0, formatReply(prefix, line, sizeof(line)));
   prefix.text = S("BD :");
@@ -305,6 +326,21 @@ void test_format_request_refusals(void) {
   TEST_ASSERT_EQUAL(0, formatRequest(moves, line, sizeof(line)));  // percent > 100
   moves.hasValue = false;
   TEST_ASSERT_EQUAL(0, formatRequest(moves, line, sizeof(line)));  // no target
+
+  Request sys = Request();
+  sys.board = S("*");
+  sys.capability = Capability::kSys;
+  sys.verb = Verb::kStop;
+  TEST_ASSERT_NOT_EQUAL(0, formatRequest(sys, line, sizeof(line)));
+  sys.verb = Verb::kReboot;
+  TEST_ASSERT_EQUAL(0, formatRequest(sys, line, sizeof(line)));  // broadcast only for STOP
+  sys.board = S("BOARDA");
+  sys.hasIndex = true;
+  TEST_ASSERT_EQUAL(0, formatRequest(sys, line, sizeof(line)));  // SYS takes no index
+  sys.hasIndex = false;
+  TEST_ASSERT_NOT_EQUAL(0, formatRequest(sys, line, sizeof(line)));
+  sys.verb = Verb::kHome;
+  TEST_ASSERT_EQUAL(0, formatRequest(sys, line, sizeof(line)));  // invalid SYS verb
 }
 
 bool parseLine(const char* body, Reply& reply) {
@@ -409,6 +445,13 @@ void test_format_reply_refusals(void) {
   Reply command = baseReply(Capability::kCmd, ReplyKind::kRecord);
   command.command.command = S("");
   TEST_ASSERT_EQUAL(0, formatReply(command, line, sizeof(line)));
+  Reply arg = baseReply(Capability::kCmd, ReplyKind::kArg);
+  arg.arg.name = S("x");
+  arg.arg.type = ArgType::kUnknown;
+  TEST_ASSERT_EQUAL(0, formatReply(arg, line, sizeof(line)));
+  arg.capability = Capability::kCaps;
+  arg.arg.type = ArgType::kInt;
+  TEST_ASSERT_EQUAL(0, formatReply(arg, line, sizeof(line)));
 
   Reply err = baseReply(Capability::kServo, ReplyKind::kError);
   err.verb = S("MOVE");

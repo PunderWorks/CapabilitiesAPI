@@ -26,6 +26,9 @@ bool isChannelChar(char c) { return isUpper(c) || isLower(c) || isDigit(c); }
 bool isGroupChar(char c) {
   return isUpper(c) || isLower(c) || isDigit(c) || c == ' ' || c == '_' || c == '-';
 }
+bool isKeyChar(char c) {
+  return isUpper(c) || isLower(c) || isDigit(c) || c == '_' || c == '-';
+}
 
 uint8_t twoDigits(const char* text) {
   return static_cast<uint8_t>((text[0] - '0') * 10 + (text[1] - '0'));
@@ -101,6 +104,22 @@ NumberStatus parseDecimal(Span text, uint32_t max, uint32_t& value) {
   return NumberStatus::kOk;
 }
 
+NumberStatus parseSignedDecimal(Span text, int32_t min, int32_t max, int32_t& value) {
+  if (text.empty()) return NumberStatus::kSyntax;
+  bool negative = text.data[0] == '-';
+  Span digits = negative ? Span::of(text.data + 1, static_cast<size_t>(text.size - 1)) : text;
+  if (negative && (digits.empty() || digits.data[0] == '0')) return NumberStatus::kSyntax;
+  uint32_t mag = 0;
+  NumberStatus status = parseDecimal(digits, negative ? 2147483648UL : 2147483647UL, mag);
+  if (status != NumberStatus::kOk) return status;
+  int32_t parsed = negative ? (mag == 2147483648UL ? static_cast<int32_t>(-2147483647L - 1L)
+                                                   : -static_cast<int32_t>(mag))
+                            : static_cast<int32_t>(mag);
+  if (parsed < min || parsed > max) return NumberStatus::kRange;
+  value = parsed;
+  return NumberStatus::kOk;
+}
+
 bool parseHex(Span text, uint32_t& value) {
   if (text.empty() || text.size > 8) return false;
   uint32_t result = 0;
@@ -171,6 +190,8 @@ bool isValidDate(Span text) {
 bool isValidPrefix(Span text) {
   return isValidText(text, 1, kMaxPrefixLength) && !text.contains(' ');
 }
+
+bool isValidKey(Span text) { return allOf(text, 1, kMaxKeyLength, isKeyChar); }
 
 bool isValidFlags(Span text) {
   uint32_t seen = 0;

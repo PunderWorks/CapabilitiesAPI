@@ -106,6 +106,39 @@ impl<'b> LineWriter<'b> {
         }
     }
 
+    /// Appends `,` and a signed 32-bit decimal integer (handles `i32::MIN`).
+    pub fn signed_number(&mut self, value: i32) {
+        if value >= 0 {
+            self.number(value.unsigned_abs());
+            return;
+        }
+        let mut mag = value.unsigned_abs();
+        let mut out = [0u8; 10];
+        let mut count = 0;
+        loop {
+            out[count] = b'0' + u8::try_from(mag % 10).unwrap_or(0);
+            count += 1;
+            mag /= 10;
+            if mag == 0 {
+                break;
+            }
+        }
+        self.append(b',');
+        self.append(b'-');
+        while count > 0 {
+            count -= 1;
+            self.append(out[count]);
+        }
+    }
+
+    /// Appends `,` and a signed number, or only `,` for `None`.
+    pub fn optional_signed_number(&mut self, value: Option<i32>) {
+        match value {
+            Some(value) => self.signed_number(value),
+            None => self.append(b','),
+        }
+    }
+
     /// Appends `,` and uppercase hex digits.
     pub fn hex(&mut self, value: u32) {
         self.digits(value, 16);
@@ -154,10 +187,13 @@ mod tests {
         line.hex(0);
         line.optional_number(None);
         line.optional_number(Some(4_294_967_295));
+        line.signed_number(i32::MIN);
+        line.optional_signed_number(None);
+        line.optional_signed_number(Some(42));
         line.free_text("a, b");
         line.field("*ON");
         let length = line.finish();
-        assert!(written(&buffer, length).starts_with("CAPI,1F,0,,4294967295,a, b,*ON*"));
+        assert!(written(&buffer, length).starts_with("CAPI,1F,0,,4294967295,-2147483648,,42,a, b,*ON*"));
     }
 
     #[test]

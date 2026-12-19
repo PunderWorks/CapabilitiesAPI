@@ -46,7 +46,7 @@ Discovery returns one board description. The roll call and a ping return part of
 | `name` | text | 1–24 chars | A name for people, e.g. `Board A` |
 | `description` | free text | 0–128 chars | What the board does. Optional |
 | `capabilities` | list of capability | no protocol limit | What the board supports. A client keeps as many as it has room for |
-| `command_prefixes` | list of text | 0–8 entries, each 1–8 printable chars, not `,` or space | The starts of the command lines the board acts on, e.g. `DM:` or `#AP`. See [Command prefixes](#command-prefixes) |
+| `command_prefixes` | list of text + optional flags | 0–16 entries, each 1–16 printable chars, not `,` or space | The starts of the command lines the board acts on, e.g. `DM:` or `#AP`, with optional flags (`I` case-insensitive, `W` whole-word/token boundary; unknown flags ignored). See [Command prefixes](#command-prefixes) |
 
 ### Firmware and config changes
 
@@ -108,6 +108,7 @@ Each **capability** entry:
 |---|---|---|---|
 | `SERVO` | 1 | servos | Lists servos and lets a client move and configure them. [Below](#servo). |
 | `CMD` | 1 | commands | Lists the serial commands the board accepts. [Below](#cmd). |
+| `SYS` | 1 | none | Board-level control: emergency stop (`STOP`), `SAVE`, `RESET`, `REBOOT`. [Below](#sys). |
 | `OTA` | 1 | none | Flag: the board can be updated over Wi-Fi, in its own way. How is not specified |
 | `CANFW` | 1 | none | Flag: the board takes firmware over CAN, so a client can flash it over the bus |
 | `WIFIAP` | 1 | none | Flag: the board can run a Wi-Fi access point |
@@ -218,6 +219,7 @@ Boards without hardware easing support (for example constant-speed controllers s
 | `readonly` | The board doesn't allow this to be changed |
 | `storage` | Saving to storage failed |
 | `stopped` | The board's own stop or emergency stop is holding motion |
+| `interlock` | A safety interlock prevented the action, e.g. lowering while rotary is not homed |
 
 ## CMD
 
@@ -226,11 +228,40 @@ The serial commands the board accepts, for a client's command picker.
 | Field | Type | Limits | Meaning |
 |---|---|---|---|
 | `n` | integer | 0–254 | Index, stable |
-| `command` | text | 1–63 chars, printable ASCII, not `,` | The command exactly as it is sent, e.g. `:OP01` |
+| `command` | text | 1–63 chars, printable ASCII, not `,` | The command exactly as it is sent (or a template with `{name}` placeholders), e.g. `:OP01` or `:PP{height}` |
 | `duration_ms` | integer, optional | 0–65535 | How long the command runs, if known |
 | `description` | free text | 0–128 chars | What it does |
+| `group` | path, optional | 0–28 chars, `A-Za-z0-9 _-` and `/` between parts | Category in the command picker, same rules as servo `group` |
+| `flags` | set of letters, optional | `A-Z`, each at most once | `A` admin/config, `D` destructive/confirm, `T` template. Unknown flags ignored |
+| `args` | list of arg, optional | 0–254 per command | Parameter descriptors for template commands |
+
+Each **arg** entry (for parameterized templates):
+
+| Field | Type | Limits | Meaning |
+|---|---|---|---|
+| `a` | integer | 0–254 | Argument index within command `n` |
+| `name` | key | 1–16 chars, `A-Za-z0-9_-` | Matches `{name}` in `command` |
+| `type` | enum | `int`, `bool`, `enum`, `rgb`, `str` | Parameter type. An unknown type reads as `unknown` |
+| `flags` | set of letters | `A-Z`, each at most once | `O` optional. Unknown flags ignored |
+| `min` | signed int32, optional | −2147483648..2147483647 | Minimum value (for `int`) |
+| `max` | signed int32, optional | −2147483648..2147483647 | Maximum value (for `int`) |
+| `default` | text | 0–24 printable chars, not `,` | Default value text |
+| `detail` | text | 0–48 printable chars, not `,` | `\|`-separated choices for `enum`, or unit for `int` |
 
 Operations: List every command, or command `n`.
+
+## SYS
+
+Board-level control outside any specific hardware capability.
+
+| Operation | Effect |
+|---|---|
+| `STOP` | Triggers a board-level emergency stop. May be sent unicast (`CAPI,<b>,SYS,STOP`) or as a silent broadcast (`CAPI,*,SYS,STOP`, which never replies) |
+| `SAVE` | Saves live board settings to persistent storage and clears `dirty` |
+| `RESET` | Restores board defaults live, bumps `config_rev`, and sets `dirty` |
+| `REBOOT` | Replies `OK` then reboots the board |
+
+Unsupported verbs return `unknown`.
 
 ## Out of scope for v1
 

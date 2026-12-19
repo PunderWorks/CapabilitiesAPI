@@ -9,7 +9,9 @@ use crate::protocol::{
     Capability, CapabilitySet, ErrorReason, MAX_INDEX, MAX_NONCE_LENGTH, MAX_PREFIXES, MoveEasing,
     PROTOCOL_VERSION,
 };
-use crate::reply::{BoardInfo, CapabilityEntry, CommandRecord, Reply, ReplyBody, ServoRecord, format_reply};
+use crate::reply::{
+    BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, Reply, ReplyBody, ServoRecord, format_reply,
+};
 use crate::request::{Index, MoveTarget, ParsedRequest, Request, RequestBody, ServoSetting, parse_request};
 
 const CAPABILITY_VERSION: u8 = 1;
@@ -110,6 +112,51 @@ pub trait CommandHandler {
     /// Command `index` and its description (empty for none). The board fills
     /// in the record's `index` itself.
     fn command_record(&self, index: u8) -> (CommandRecord<'_>, &str);
+    /// How many parameter descriptors (`CMD,ARG`) command `index` has.
+    fn command_arg_count(&self, _index: u8) -> u8 {
+        0
+    }
+    /// Parameter descriptor `arg_index` for command `index`. The board fills
+    /// in `command_index` and `arg_index` itself.
+    fn command_arg(&self, _index: u8, _arg_index: u8) -> CommandArgRecord<'_> {
+        CommandArgRecord::default()
+    }
+}
+
+/// Board-level control (`SYS` v1): `STOP`, `SAVE`, `RESET`, `REBOOT`.
+pub trait SystemHandler {
+    /// `SYS,STOP`: board-level emergency stop.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn stop_board(&mut self) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `SYS,SAVE`: writes live settings to storage.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn save_board(&mut self) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `SYS,RESET`: restores board defaults live.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn reset_board(&mut self) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `SYS,REBOOT`: reboots the board after replying `OK`.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn reboot_board(&mut self) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
 }
 
 /// A board with no servos. It can't be built, so a `Board` with it never has
@@ -161,6 +208,25 @@ impl CommandHandler for NoCommands {
     }
 }
 
+/// A board with no `SYS` handler. It can't be built.
+#[derive(Debug)]
+pub enum NoSystem {}
+
+impl SystemHandler for NoSystem {
+    fn stop_board(&mut self) -> Result<(), ErrorReason> {
+        match *self {}
+    }
+    fn save_board(&mut self) -> Result<(), ErrorReason> {
+        match *self {}
+    }
+    fn reset_board(&mut self) -> Result<(), ErrorReason> {
+        match *self {}
+    }
+    fn reboot_board(&mut self) -> Result<(), ErrorReason> {
+        match *self {}
+    }
+}
+
 impl<T: ServoHandler + ?Sized> ServoHandler for &mut T {
     fn servo_count(&self) -> u8 {
         (**self).servo_count()
@@ -198,6 +264,27 @@ impl<T: CommandHandler + ?Sized> CommandHandler for &T {
     fn command_record(&self, index: u8) -> (CommandRecord<'_>, &str) {
         (**self).command_record(index)
     }
+    fn command_arg_count(&self, index: u8) -> u8 {
+        (**self).command_arg_count(index)
+    }
+    fn command_arg(&self, index: u8, arg_index: u8) -> CommandArgRecord<'_> {
+        (**self).command_arg(index, arg_index)
+    }
+}
+
+impl<T: SystemHandler + ?Sized> SystemHandler for &mut T {
+    fn stop_board(&mut self) -> Result<(), ErrorReason> {
+        (**self).stop_board()
+    }
+    fn save_board(&mut self) -> Result<(), ErrorReason> {
+        (**self).save_board()
+    }
+    fn reset_board(&mut self) -> Result<(), ErrorReason> {
+        (**self).reset_board()
+    }
+    fn reboot_board(&mut self) -> Result<(), ErrorReason> {
+        (**self).reboot_board()
+    }
 }
 
 /// Capabilities that are only flags (`docs/model.md`, "Capabilities").
@@ -229,7 +316,7 @@ pub struct BoardDescription<'d> {
     /// The flag capabilities.
     pub flags: FlagCapabilities,
     /// The command prefixes the board acts on, e.g. `["DM:", "#AP"]`.
-    /// Discovery reports the first [`MAX_PREFIXES`], each 1-8 printable
+    /// Discovery reports the first [`MAX_PREFIXES`], each 1-16 printable
     /// characters with no comma or space.
     pub command_prefixes: &'d [&'d str],
 }
@@ -247,10 +334,12 @@ pub struct Answer {
 
 /// Answers CAPI requests for one board.
 #[derive(Debug)]
-pub struct Board<'d, S = NoServos, C = NoCommands> {
+pub struct Board<'d, S = NoServos, C = NoCommands, Y = NoSystem> {
     description: BoardDescription<'d>,
     servos: Option<S>,
     commands: Option<C>,
+    system: Option<Y>,
+    prefix_flags: &'d [&'d str],
     config_rev: u16,
     dirty: bool,
     last_nonce: [u8; MAX_NONCE_LENGTH],
@@ -258,15 +347,17 @@ pub struct Board<'d, S = NoServos, C = NoCommands> {
 }
 
 impl<'d> Board<'d> {
-    /// A board with no servos or commands. `config_rev` is where `config_rev`
-    /// starts: the value kept in storage, or a random one when the board
-    /// can't keep it (`docs/model.md`).
+    /// A board with no servos, commands, or system handler. `config_rev` is
+    /// where `config_rev` starts: the value kept in storage, or a random one
+    /// when the board can't keep it (`docs/model.md`).
     #[must_use]
     pub fn new(description: BoardDescription<'d>, config_rev: u16) -> Self {
         Board {
             description,
             servos: None,
             commands: None,
+            system: None,
+            prefix_flags: &[],
             config_rev,
             dirty: false,
             last_nonce: [0; MAX_NONCE_LENGTH],
@@ -275,13 +366,15 @@ impl<'d> Board<'d> {
     }
 }
 
-impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
+impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler> Board<'d, S, C, Y> {
     /// The same board, with servos: SERVO is reported and answered.
-    pub fn with_servos<T: ServoHandler>(self, servos: T) -> Board<'d, T, C> {
+    pub fn with_servos<T: ServoHandler>(self, servos: T) -> Board<'d, T, C, Y> {
         Board {
             description: self.description,
             servos: Some(servos),
             commands: self.commands,
+            system: self.system,
+            prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
             last_nonce: self.last_nonce,
@@ -290,16 +383,50 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
     }
 
     /// The same board, with commands: CMD is reported and answered.
-    pub fn with_commands<T: CommandHandler>(self, commands: T) -> Board<'d, S, T> {
+    pub fn with_commands<T: CommandHandler>(self, commands: T) -> Board<'d, S, T, Y> {
         Board {
             description: self.description,
             servos: self.servos,
             commands: Some(commands),
+            system: self.system,
+            prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
             last_nonce: self.last_nonce,
             last_nonce_length: self.last_nonce_length,
         }
+    }
+
+    /// The same board, with a `SYS` v1 handler.
+    pub fn with_system<T: SystemHandler>(self, system: T) -> Board<'d, S, C, T> {
+        Board {
+            description: self.description,
+            servos: self.servos,
+            commands: self.commands,
+            system: Some(system),
+            prefix_flags: self.prefix_flags,
+            config_rev: self.config_rev,
+            dirty: self.dirty,
+            last_nonce: self.last_nonce,
+            last_nonce_length: self.last_nonce_length,
+        }
+    }
+
+    /// Sets optional flags aligned with `description.command_prefixes`.
+    #[must_use]
+    pub fn with_prefix_flags(mut self, flags: &'d [&'d str]) -> Self {
+        self.prefix_flags = flags;
+        self
+    }
+
+    /// The system handler, if the board has one.
+    pub fn system(&self) -> Option<&Y> {
+        self.system.as_ref()
+    }
+
+    /// The system handler, if the board has one, to inspect or update.
+    pub fn system_mut(&mut self) -> Option<&mut Y> {
+        self.system.as_mut()
     }
 
     /// The servo handler, if the board has one.
@@ -353,6 +480,7 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
         CapabilitySet {
             servo: self.servos.is_some(),
             cmd: self.commands.is_some(),
+            sys: self.system.is_some(),
         }
     }
 
@@ -389,6 +517,7 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
             // A write has a one-line reply, and is carried out only at line
             // 0, so a later page never runs it again.
             _ if line_index != 0 => Answer::default(),
+            _ if request.capability == Capability::Sys => self.system_write(&request, out),
             _ => self.servo_write(&request, out),
         }
     }
@@ -489,6 +618,7 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
                     .as_ref()
                     .map(|commands| entry(Capability::Cmd.name(), Some(commands.command_count()))),
             )
+            .chain(self.system.as_ref().map(|_| entry(Capability::Sys.name(), None)))
             .chain(flags.ota.then(|| entry("OTA", None)))
             .chain(flags.can_firmware.then(|| entry("CANFW", None)))
             .chain(flags.wifi_ap.then(|| entry("WIFIAP", None)))
@@ -496,8 +626,12 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
                 self.description
                     .command_prefixes
                     .iter()
+                    .enumerate()
                     .take(MAX_PREFIXES)
-                    .map(|&prefix| ReplyBody::Prefix(prefix)),
+                    .map(|(i, &prefix)| ReplyBody::Prefix {
+                        prefix,
+                        flags: self.prefix_flags.get(i).copied().unwrap_or(""),
+                    }),
             )
             .chain(core::iter::once(ReplyBody::End));
         match lines.enumerate().nth(usize::from(line_index)) {
@@ -558,7 +692,7 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
         };
         let capability = request.capability.name();
         // Walks the commands to find the one line `line_index` belongs to,
-        // since a command takes one line or two.
+        // since a command takes REC + 0..args ARG + optional DESC lines.
         let mut line = 0u16;
         let wanted = u16::from(line_index);
         for index in range {
@@ -572,6 +706,17 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
                 );
             }
             line += 1;
+            let arg_count = commands.command_arg_count(index);
+            if wanted >= line && wanted < line + u16::from(arg_count) {
+                let arg_index = u8::try_from(wanted - line).expect("within arg_count");
+                let arg = CommandArgRecord {
+                    command_index: index,
+                    arg_index,
+                    ..commands.command_arg(index, arg_index)
+                };
+                return self.write(capability, ReplyBody::CommandArg(arg), true, out);
+            }
+            line += u16::from(arg_count);
             if !description.is_empty() {
                 if wanted == line {
                     let body = ReplyBody::Description {
@@ -587,6 +732,44 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
             return self.write(capability, ReplyBody::End, false, out);
         }
         Answer::default()
+    }
+
+    fn system_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
+        let Some(system) = self.system.as_mut() else {
+            return Answer::default();
+        };
+        let result = match request.body {
+            RequestBody::Stop => {
+                let res = system.stop_board();
+                if request.board == "*" {
+                    return Answer::default();
+                }
+                res.map(|()| false)
+            }
+            RequestBody::Save => match system.save_board() {
+                Ok(()) => {
+                    self.settings_saved();
+                    Ok(false)
+                }
+                Err(reason) => Err(reason),
+            },
+            RequestBody::SysReset => system.reset_board().map(|()| true),
+            RequestBody::Reboot => system.reboot_board().map(|()| false),
+            _ => Err(ErrorReason::Unknown),
+        };
+        match result {
+            Err(reason) => self.error(request, reason, out),
+            Ok(changed) => {
+                if changed {
+                    self.settings_changed();
+                }
+                let body = ReplyBody::Ok {
+                    verb: request.body.verb().name(),
+                    index: None,
+                };
+                self.write(request.capability.name(), body, false, out)
+            }
+        }
     }
 
     fn servo_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
@@ -651,7 +834,12 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
                 }
                 Err(reason) => Err(reason),
             },
-            RequestBody::Who { .. } | RequestBody::CapsQuery | RequestBody::List { .. } => {
+            RequestBody::Who { .. }
+            | RequestBody::CapsQuery
+            | RequestBody::List { .. }
+            | RequestBody::Stop
+            | RequestBody::SysReset
+            | RequestBody::Reboot => {
                 unreachable!("answered before writes")
             }
         };

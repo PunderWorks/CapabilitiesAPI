@@ -2,9 +2,9 @@
 //! by line, as C++'s `test/test_board` checks the same behaviour.
 
 use capabilities::{
-    Board, BoardDescription, ChecksumStatus, CommandHandler, CommandRecord, ErrorReason, FlagCapabilities,
-    Index, MAX_REPLY_LENGTH, MoveEasing, ServoHandler, ServoMove, ServoRecord, ServoSetting, ServoState,
-    check_checksum, move_duration_ms, percent_to_us,
+    ArgType, Board, BoardDescription, ChecksumStatus, CommandArgRecord, CommandHandler, CommandRecord,
+    ErrorReason, FlagCapabilities, Index, MAX_REPLY_LENGTH, MoveEasing, ServoHandler, ServoMove, ServoRecord,
+    ServoSetting, ServoState, SystemHandler, check_checksum, move_duration_ms, percent_to_us,
 };
 
 struct FakeServo {
@@ -118,6 +118,7 @@ impl CommandHandler for FakeCommands {
             index: 99,
             duration_ms: (index == 1).then_some(2500),
             command: commands[i],
+            ..CommandRecord::default()
         };
         (record, descriptions[i])
     }
@@ -137,7 +138,11 @@ fn description(text: &'static str) -> BoardDescription<'static> {
 
 /// Every line of the answer to `request` from line `from`, without
 /// checksums, joined by `|`. Empty lines show as `-`.
-fn ask<S: ServoHandler, C: CommandHandler>(board: &mut Board<'_, S, C>, request: &str, from: u8) -> String {
+fn ask<S: ServoHandler, C: CommandHandler, Y: SystemHandler>(
+    board: &mut Board<'_, S, C, Y>,
+    request: &str,
+    from: u8,
+) -> String {
     let mut lines = Vec::new();
     let mut out = [0u8; MAX_REPLY_LENGTH];
     for index in from.. {
@@ -241,26 +246,33 @@ fn discovery() {
 
 #[test]
 fn command_prefixes() {
-    // Only the first MAX_PREFIXES are reported.
-    let prefixes = ["DM:", ":", "*", "@", "$", "#AP", "1", "2", "3"];
+    // Only the first MAX_PREFIXES (16) are reported, with optional flags.
+    let prefixes = [
+        "DM:", ":", "*", "@", "$", "#AP", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11",
+    ];
+    let flags = ["I", "", "W"];
     let mut board = Board::new(
         BoardDescription {
             command_prefixes: &prefixes,
             ..description("")
         },
         0,
-    );
+    )
+    .with_prefix_flags(&flags);
     assert_eq!(
         ask(&mut board, "CAPI,BOARDA,CAPS?", 0),
         "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|\
-         CAPI,BOARDA,CAPS,PREFIX,DM:|CAPI,BOARDA,CAPS,PREFIX,:|CAPI,BOARDA,CAPS,PREFIX,*|\
+         CAPI,BOARDA,CAPS,PREFIX,DM:,I|CAPI,BOARDA,CAPS,PREFIX,:|CAPI,BOARDA,CAPS,PREFIX,*,W|\
          CAPI,BOARDA,CAPS,PREFIX,@|CAPI,BOARDA,CAPS,PREFIX,$|CAPI,BOARDA,CAPS,PREFIX,#AP|\
-         CAPI,BOARDA,CAPS,PREFIX,1|CAPI,BOARDA,CAPS,PREFIX,2|CAPI,BOARDA,CAPS,END"
+         CAPI,BOARDA,CAPS,PREFIX,1|CAPI,BOARDA,CAPS,PREFIX,2|CAPI,BOARDA,CAPS,PREFIX,3|\
+         CAPI,BOARDA,CAPS,PREFIX,4|CAPI,BOARDA,CAPS,PREFIX,5|CAPI,BOARDA,CAPS,PREFIX,6|\
+         CAPI,BOARDA,CAPS,PREFIX,7|CAPI,BOARDA,CAPS,PREFIX,8|CAPI,BOARDA,CAPS,PREFIX,9|\
+         CAPI,BOARDA,CAPS,PREFIX,10|CAPI,BOARDA,CAPS,END"
     );
     // One that breaks the rules is sent as nothing; the rest still go.
     let mut bad = Board::new(
         BoardDescription {
-            command_prefixes: &["BD:", "TOOLONGXX"],
+            command_prefixes: &["BD:", "TOOLONGXXXXXXXXXX"],
             ..description("")
         },
         0,
@@ -269,6 +281,136 @@ fn command_prefixes() {
         ask(&mut bad, "CAPI,BOARDA,CAPS?", 0),
         "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|\
          CAPI,BOARDA,CAPS,PREFIX,BD:|-|CAPI,BOARDA,CAPS,END"
+    );
+}
+
+struct RichCommands;
+impl CommandHandler for RichCommands {
+    fn command_count(&self) -> u8 {
+        1
+    }
+    fn command_record(&self, _: u8) -> (CommandRecord<'_>, &str) {
+        (
+            CommandRecord {
+                command: ":PP{height}",
+                group: "Motion/Lifter",
+                flags: "T",
+                ..CommandRecord::default()
+            },
+            "Move lifter",
+        )
+    }
+    fn command_arg_count(&self, _: u8) -> u8 {
+        2
+    }
+    fn command_arg(&self, _: u8, arg_index: u8) -> CommandArgRecord<'_> {
+        if arg_index == 0 {
+            CommandArgRecord {
+                name: "height",
+                arg_type: ArgType::Int,
+                min: Some(0),
+                max: Some(100),
+                default_value: "50",
+                detail: "%",
+                ..CommandArgRecord::default()
+            }
+        } else {
+            CommandArgRecord {
+                name: "mode",
+                arg_type: ArgType::Enum,
+                flags: "O",
+                default_value: "norm",
+                detail: "norm|fast",
+                ..CommandArgRecord::default()
+            }
+        }
+    }
+}
+
+struct FakeSystem {
+    stops: usize,
+    reboots: usize,
+    next_result: Result<(), ErrorReason>,
+}
+
+impl SystemHandler for FakeSystem {
+    fn stop_board(&mut self) -> Result<(), ErrorReason> {
+        self.stops += 1;
+        self.next_result
+    }
+    fn save_board(&mut self) -> Result<(), ErrorReason> {
+        self.next_result
+    }
+    fn reset_board(&mut self) -> Result<(), ErrorReason> {
+        self.next_result
+    }
+    fn reboot_board(&mut self) -> Result<(), ErrorReason> {
+        self.reboots += 1;
+        self.next_result
+    }
+}
+
+#[test]
+fn rich_commands_and_sys() {
+    struct EmptySys;
+    impl SystemHandler for EmptySys {}
+
+    let sys = FakeSystem {
+        stops: 0,
+        reboots: 0,
+        next_result: Ok(()),
+    };
+    let mut board = Board::new(description(""), 10)
+        .with_commands(RichCommands)
+        .with_system(sys);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CAPS?", 0),
+        "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,10,0,Board A|\
+         CAPI,BOARDA,CAPS,CAP,CMD,1,1|CAPI,BOARDA,CAPS,CAP,SYS,1|CAPI,BOARDA,CAPS,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CMD,LIST?", 0),
+        "CAPI,BOARDA,CMD,REC,0,,:PP{height},Motion/Lifter,T|\
+         CAPI,BOARDA,CMD,ARG,0,0,height,int,,0,100,50,%|\
+         CAPI,BOARDA,CMD,ARG,0,1,mode,enum,O,,,norm,norm|fast|\
+         CAPI,BOARDA,CMD,DESC,0,Move lifter|\
+         CAPI,BOARDA,CMD,END"
+    );
+    assert_eq!(ask(&mut board, "CAPI,*,SYS,STOP", 0), "-");
+    assert_eq!(board.system().unwrap().stops, 1);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SYS,STOP", 0),
+        "CAPI,BOARDA,SYS,OK,STOP,-"
+    );
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,SYS,STOP", 1), "-");
+    assert_eq!(board.system().unwrap().stops, 2);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SYS,RESET", 0),
+        "CAPI,BOARDA,SYS,OK,RESET,-"
+    );
+    assert_eq!(board.config_rev(), 11);
+    assert!(board.dirty());
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SYS,SAVE", 0),
+        "CAPI,BOARDA,SYS,OK,SAVE,-"
+    );
+    assert!(!board.dirty());
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SYS,REBOOT", 0),
+        "CAPI,BOARDA,SYS,OK,REBOOT,-"
+    );
+    assert_eq!(board.system().unwrap().reboots, 1);
+    board.system_mut().unwrap().next_result = Err(ErrorReason::Interlock);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,SYS,STOP", 0),
+        "CAPI,BOARDA,SYS,ERR,STOP,-,interlock"
+    );
+    assert_eq!(ask(&mut board, "CAPI,*,SYS,STOP", 0), "-");
+
+    let mut empty = Board::new(description(""), 0).with_system(EmptySys);
+    assert_eq!(
+        ask(&mut empty, "CAPI,BOARDA,SYS,REBOOT", 0),
+        "CAPI,BOARDA,SYS,ERR,REBOOT,-,unknown"
     );
 }
 

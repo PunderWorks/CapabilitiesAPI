@@ -232,6 +232,15 @@ void test_path_lost_and_custom_paths(void) {
   TEST_ASSERT_FALSE(link.replying());
 }
 
+class FakeSystem : public SystemHandler {
+ public:
+  int stops = 0;
+  Result stopBoard() override {
+    ++stops;
+    return Result::success();
+  }
+};
+
 void test_single_line_reply_pacing(void) {
   FakeCommands commands;
   Board board(makeDescription(), nullptr, &commands, 0);
@@ -248,6 +257,27 @@ void test_single_line_reply_pacing(void) {
   TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,CMD,ERR,LIST?,99,index", sink.sent[0].body);
 }
 
+void test_broadcast_sys_stop_accepted_on_any_path(void) {
+  FakeCommands commands;
+  FakeSystem sys;
+  Board board(makeDescription(), nullptr, &commands, 0);
+  board.setSystemHandler(&sys);
+  FakeSink sink;
+  sink.delay = 0;
+  BoardLink link(board, sink);
+
+  // Lock active path to serial (origin 0).
+  TEST_ASSERT_TRUE(link.handle("CAPI,*,WHO?,1", 0));
+  TEST_ASSERT_EQUAL(1, link.activePath());
+  sink.clear();
+
+  // Broadcast SYS,STOP from inactive mesh path (origin 5) still executes silently.
+  TEST_ASSERT_TRUE(link.handle("CAPI,*,SYS,STOP", 5));
+  TEST_ASSERT_EQUAL(1, sys.stops);
+  TEST_ASSERT_EQUAL(0, sink.count);
+  TEST_ASSERT_EQUAL(1, link.activePath());
+}
+
 }  // namespace
 
 void setUp(void) {}
@@ -261,5 +291,6 @@ int main(int, char**) {
   RUN_TEST(test_paced_multiline_and_supersede);
   RUN_TEST(test_path_lost_and_custom_paths);
   RUN_TEST(test_single_line_reply_pacing);
+  RUN_TEST(test_broadcast_sys_stop_accepted_on_any_path);
   return UNITY_END();
 }

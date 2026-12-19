@@ -3,9 +3,9 @@
 //! the expected fields, and formatting it gives the line back.
 
 use capabilities::{
-    CapabilitySet, Index, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH, MoveEasing, MoveTarget, ParsedRequest, Reply,
-    ReplyBody, Request, RequestBody, RequestError, ServoSetting, ServoState, check_checksum, format_reply,
-    format_request, parse_reply, parse_request, write_checksum,
+    ArgType, CapabilitySet, Index, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH, MoveEasing, MoveTarget,
+    ParsedRequest, Reply, ReplyBody, Request, RequestBody, RequestError, ServoSetting, ServoState,
+    check_checksum, format_reply, format_request, parse_reply, parse_request, write_checksum,
 };
 use serde_json::Value;
 
@@ -13,6 +13,7 @@ const BOARD_ID: &str = "BOARDA";
 const CAPABILITIES: CapabilitySet = CapabilitySet {
     servo: true,
     cmd: true,
+    sys: true,
 };
 
 /// The `key=value;...` form, sorted, that the C++ test compares too: a nested
@@ -178,6 +179,23 @@ fn render_reply(reply: &Reply) -> String {
             items.raw("n", command.index);
             items.nullable("duration_ms", command.duration_ms);
             items.raw("command", command.command);
+            if !command.group.is_empty() || !command.flags.is_empty() {
+                items.raw("group", command.group);
+            }
+            if !command.flags.is_empty() {
+                items.raw("flags", command.flags);
+            }
+        }
+        ReplyBody::CommandArg(arg) => {
+            items.raw("n", arg.command_index);
+            items.raw("a", arg.arg_index);
+            items.raw("name", arg.name);
+            items.raw("type", arg.arg_type.name().unwrap_or("unknown"));
+            items.raw("flags", arg.flags);
+            items.nullable("min", arg.min);
+            items.nullable("max", arg.max);
+            items.raw("default", arg.default_value);
+            items.raw("detail", arg.detail);
         }
         ReplyBody::Ok { verb, index } => {
             items.raw("verb", verb);
@@ -189,7 +207,12 @@ fn render_reply(reply: &Reply) -> String {
             items.raw("reason", reason);
         }
         ReplyBody::End => {}
-        ReplyBody::Prefix(prefix) => items.raw("prefix", prefix),
+        ReplyBody::Prefix { prefix, flags } => {
+            items.raw("prefix", prefix);
+            if !flags.is_empty() {
+                items.raw("flags", flags);
+            }
+        }
     }
     items.render()
 }
@@ -290,8 +313,10 @@ fn replies() {
             let reply = parsed.unwrap_or_else(|| panic!("{where_}: not read"));
             let expected = canonical(&case.json["expect"]);
             assert_eq!(render_reply(&reply), expected, "{where_}");
-            // A state this crate doesn't know can't be written back.
-            if matches!(reply.body, ReplyBody::Servo(servo) if servo.state == ServoState::Unknown) {
+            // A state or arg type this crate doesn't know can't be written back.
+            if matches!(reply.body, ReplyBody::Servo(servo) if servo.state == ServoState::Unknown)
+                || matches!(reply.body, ReplyBody::CommandArg(arg) if arg.arg_type == ArgType::Unknown)
+            {
                 let mut buffer = [0u8; MAX_REPLY_LENGTH];
                 assert_eq!(format_reply(&reply, &mut buffer), None, "{where_}");
             } else {

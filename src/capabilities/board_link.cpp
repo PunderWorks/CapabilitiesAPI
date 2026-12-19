@@ -37,6 +37,10 @@ bool BoardLink::isCapi(const char* line) {
 bool BoardLink::accepts(const Request& request, uint8_t origin) const {
   // A parse error sets verbName but not verb, so check WHO? by name.
   if (request.verbName.equals("WHO?")) return true;
+  if (request.board.equals("*") && request.capability == Capability::kSys &&
+      request.verb == Verb::kStop) {
+    return true;
+  }
   return activePath_ == kNoPath || activePath_ == sink_.pathOf(origin);
 }
 

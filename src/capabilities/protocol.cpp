@@ -4,16 +4,17 @@ namespace capabilities {
 
 namespace {
 
-const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD"};
-const char* const kVerbNames[] = {"WHO?", "CAPS?", "LIST?", "SET", "SAVE",
-                                  "RESET", "MOVE", "MOVES", "HOME", "RELAX"};
-const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP", "REC",
-                                       "OK",   "ERR", "END",  "PREFIX"};
+const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD", "SYS"};
+const char* const kVerbNames[] = {"WHO?",  "CAPS?", "LIST?", "SET",   "SAVE",  "RESET",
+                                  "MOVE", "MOVES", "HOME",  "RELAX", "STOP",  "REBOOT"};
+const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP",    "REC",
+                                       "OK",   "ERR", "END",  "PREFIX", "ARG"};
 const char* const kServoFieldNames[] = {"CLOSED", "OPEN", "SPEED", "ACCEL", "LABEL", "GROUP"};
 const char* const kServoStateNames[] = {"idle", "moving", "held", "fault"};
 const char* const kMoveEasingNames[] = {"L", "I", "O", "IO", "B"};
-const char* const kErrorReasonNames[] = {"unknown", "syntax",   "index",  "range",
-                                         "managed", "readonly", "storage", "stopped"};
+const char* const kArgTypeNames[] = {"int", "bool", "enum", "rgb", "str"};
+const char* const kErrorReasonNames[] = {"unknown", "syntax",   "index",   "range",     "managed",
+                                         "readonly", "storage", "stopped", "interlock"};
 
 template <size_t N>
 const char* nameAt(const char* const (&names)[N], uint8_t index) {
@@ -83,6 +84,16 @@ const char* moveEasingName(MoveEasing easing) {
 
 bool moveEasingFromName(Span name, MoveEasing& easing) {
   return lookup(kMoveEasingNames, name, easing);
+}
+
+const char* argTypeName(ArgType type) {
+  return nameAt(kArgTypeNames, static_cast<uint8_t>(type));
+}
+
+ArgType argTypeFromName(Span name) {
+  ArgType type = ArgType::kUnknown;
+  lookup(kArgTypeNames, name, type);
+  return type;
 }
 
 const char* errorReasonName(ErrorReason reason) {
