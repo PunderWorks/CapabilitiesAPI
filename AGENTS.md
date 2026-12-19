@@ -111,5 +111,8 @@ via `git log --oneline` or `gh pr view <branch> --json state`, then `git branch 
 
 ## Releases
 
-Bump `version` in `library.json`, `library.properties` and `rust/Cargo.toml` together, then tag
-`vX.Y.Z` on `main`. Boards pin a tag in `lib_deps`, or in a Cargo git dependency.
+Update `CHANGELOG.md` and bump `version` in `library.json`, `library.properties` and
+`rust/Cargo.toml` together, then tag `vX.Y.Z` on `main`. Pushing the tag triggers
+`.github/workflows/release.yml` to publish the GitHub Release using the matching section of
+`CHANGELOG.md` (via `scripts/changelog_notes.py`). Boards pin a tag in `lib_deps`, or in a Cargo
+git dependency.
