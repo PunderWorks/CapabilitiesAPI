@@ -6,7 +6,7 @@ use crate::protocol::{
 };
 use crate::text::{
     FieldReader, NumberError, is_printable, is_valid_board_id, is_valid_group, is_valid_label,
-    is_valid_nonce, parse_decimal, parse_hex,
+    is_valid_nonce, parse_decimal, parse_hex, parse_rgb,
 };
 use crate::writer::LineWriter;
 
@@ -58,6 +58,15 @@ pub enum MoveTarget {
     Microseconds(u16),
     /// A percentage of the way from closed (0) to open (100).
     Percent(u8),
+}
+
+/// Target mode for `LIGHT,MODE`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightModeTarget {
+    /// A specific mode index (`0..254`).
+    Index(u8),
+    /// Random mode (`R`).
+    Random,
 }
 
 /// What a request asks for.
@@ -124,6 +133,39 @@ pub enum RequestBody<'a> {
     SysReset,
     /// `SYS,REBOOT`: reboot the board after replying `OK`.
     Reboot,
+    /// `LIGHT,MODES?`: list named modes for a light zone.
+    Modes {
+        /// The light zone.
+        index: u8,
+    },
+    /// `LIGHT,POWER`: turn one or all light zones off/on.
+    Power {
+        /// The zone, or all of them.
+        index: Index,
+        /// `false` for off/blackout, `true` for on.
+        on: bool,
+    },
+    /// `LIGHT,BRIGHT`: set brightness percentage on one or all light zones.
+    Bright {
+        /// The zone, or all of them.
+        index: Index,
+        /// Brightness percentage (`0..=100`).
+        percent: u8,
+    },
+    /// `LIGHT,COLOR`: set RGB color on one or all light zones.
+    Color {
+        /// The zone, or all of them.
+        index: Index,
+        /// RGB value (`0x000000..=0xFFFFFF`).
+        rgb: u32,
+    },
+    /// `LIGHT,MODE`: select a mode or random mode on a light zone.
+    Mode {
+        /// The light zone.
+        index: u8,
+        /// Mode index or random.
+        mode: LightModeTarget,
+    },
 }
 
 impl RequestBody<'_> {
@@ -143,6 +185,11 @@ impl RequestBody<'_> {
             RequestBody::Relax { .. } => Verb::Relax,
             RequestBody::Stop => Verb::Stop,
             RequestBody::Reboot => Verb::Reboot,
+            RequestBody::Modes { .. } => Verb::Modes,
+            RequestBody::Power { .. } => Verb::Power,
+            RequestBody::Bright { .. } => Verb::Bright,
+            RequestBody::Color { .. } => Verb::Color,
+            RequestBody::Mode { .. } => Verb::Mode,
         }
     }
 
@@ -152,8 +199,14 @@ impl RequestBody<'_> {
         match *self {
             RequestBody::List { index: Some(index) }
             | RequestBody::Set { index, .. }
-            | RequestBody::Move { index, .. } => Some(Index::Item(index)),
-            RequestBody::Reset { index } | RequestBody::Relax { index } => Some(index),
+            | RequestBody::Move { index, .. }
+            | RequestBody::Modes { index }
+            | RequestBody::Mode { index, .. } => Some(Index::Item(index)),
+            RequestBody::Reset { index }
+            | RequestBody::Relax { index }
+            | RequestBody::Power { index, .. }
+            | RequestBody::Bright { index, .. }
+            | RequestBody::Color { index, .. } => Some(index),
             _ => None,
         }
     }
@@ -369,7 +422,45 @@ fn read_servo<'a>(
         }),
         Verb::Move => read_move(fields, seen),
         Verb::Moves => read_moves(fields),
-        Verb::Who | Verb::CapsQuery | Verb::Stop | Verb::Reboot => Err(ErrorReason::Unknown),
+        _ => Err(ErrorReason::Unknown),
+    }
+}
+
+fn read_light<'a>(
+    verb: Verb,
+    fields: &mut FieldReader<'a>,
+    seen: &mut Option<u8>,
+) -> Result<RequestBody<'a>, ErrorReason> {
+    match verb {
+        Verb::List => read_list(fields, seen),
+        Verb::Modes => Ok(RequestBody::Modes {
+            index: read_item(fields.next(), seen)?,
+        }),
+        Verb::Power => {
+            let index = read_index(fields.next(), seen)?;
+            let on = read_number(fields.next(), 1)? != 0;
+            Ok(RequestBody::Power { index, on })
+        }
+        Verb::Bright => {
+            let index = read_index(fields.next(), seen)?;
+            let percent = narrow(read_number(fields.next(), 100)?);
+            Ok(RequestBody::Bright { index, percent })
+        }
+        Verb::Color => {
+            let index = read_index(fields.next(), seen)?;
+            let rgb = parse_rgb(fields.next().ok_or(ErrorReason::Syntax)?).ok_or(ErrorReason::Syntax)?;
+            Ok(RequestBody::Color { index, rgb })
+        }
+        Verb::Mode => {
+            let index = read_item(fields.next(), seen)?;
+            let mode = match fields.next() {
+                None | Some("") => return Err(ErrorReason::Syntax),
+                Some("R") => LightModeTarget::Random,
+                Some(text) => LightModeTarget::Index(narrow(read_number(Some(text), u32::from(MAX_INDEX))?)),
+            };
+            Ok(RequestBody::Mode { index, mode })
+        }
+        _ => Err(ErrorReason::Unknown),
     }
 }
 
@@ -457,6 +548,7 @@ pub fn parse_request<'a>(line: &'a [u8], board_id: &str, capabilities: Capabilit
     let result = match Verb::from_name(verb_name) {
         _ if verb_name.is_empty() => Err(ErrorReason::Syntax),
         Some(verb) if capability == Capability::Servo => read_servo(verb, &mut fields, &mut error.index),
+        Some(verb) if capability == Capability::Light => read_light(verb, &mut fields, &mut error.index),
         Some(verb) if capability == Capability::Sys => read_sys(verb),
         Some(Verb::List) => read_list(&mut fields, &mut error.index),
         _ => Err(ErrorReason::Unknown),
@@ -469,6 +561,100 @@ pub fn parse_request<'a>(line: &'a [u8], board_id: &str, capabilities: Capabilit
 
 fn write_item(line: &mut LineWriter, index: u8) -> Option<()> {
     (index <= MAX_INDEX).then(|| line.number(u32::from(index)))
+}
+
+fn format_body(line: &mut LineWriter, capability: Capability, body: RequestBody) -> Option<()> {
+    match body {
+        RequestBody::List { index: Some(index) } => write_item(line, index),
+        RequestBody::Reset { index } | RequestBody::Relax { index } => match index {
+            Index::All => {
+                line.field("*");
+                Some(())
+            }
+            Index::Item(index) => write_item(line, index),
+        },
+        RequestBody::Set { index, setting } => {
+            write_item(line, index)?;
+            line.field(setting.field().name());
+            match setting {
+                ServoSetting::Closed(value) | ServoSetting::Open(value) | ServoSetting::Speed(value) => {
+                    line.number(u32::from(value));
+                }
+                ServoSetting::Accel(value) => line.optional_number(value.map(u32::from)),
+                ServoSetting::Label(text) if is_valid_label(text) => line.field(text),
+                ServoSetting::Group(text) if is_valid_group(text) => line.field(text),
+                ServoSetting::Label(_) | ServoSetting::Group(_) => return None,
+            }
+            Some(())
+        }
+        RequestBody::Move {
+            index,
+            target,
+            ms,
+            easing,
+        } => {
+            write_item(line, index)?;
+            write_move_params(line, target, ms, easing)
+        }
+        RequestBody::Moves {
+            mask,
+            target,
+            ms,
+            easing,
+        } if mask != 0 => {
+            line.hex(mask);
+            write_move_params(line, target, ms, easing)
+        }
+        RequestBody::Moves { .. } => None,
+        RequestBody::Modes { .. }
+        | RequestBody::Power { .. }
+        | RequestBody::Bright { .. }
+        | RequestBody::Color { .. }
+        | RequestBody::Mode { .. } => {
+            (capability == Capability::Light).then_some(())?;
+            format_light(line, body)
+        }
+        _ => Some(()),
+    }
+}
+
+fn format_light(line: &mut LineWriter, body: RequestBody) -> Option<()> {
+    match body {
+        RequestBody::Modes { index } => write_item(line, index),
+        RequestBody::Power { index, on } => {
+            match index {
+                Index::All => line.field("*"),
+                Index::Item(index) => write_item(line, index)?,
+            }
+            line.number(u32::from(on));
+            Some(())
+        }
+        RequestBody::Bright { index, percent } if percent <= 100 => {
+            match index {
+                Index::All => line.field("*"),
+                Index::Item(index) => write_item(line, index)?,
+            }
+            line.number(u32::from(percent));
+            Some(())
+        }
+        RequestBody::Color { index, rgb } if rgb <= 0x00FF_FFFF => {
+            match index {
+                Index::All => line.field("*"),
+                Index::Item(index) => write_item(line, index)?,
+            }
+            line.rgb(rgb);
+            Some(())
+        }
+        RequestBody::Mode { index, mode } => {
+            write_item(line, index)?;
+            match mode {
+                LightModeTarget::Random => line.field("R"),
+                LightModeTarget::Index(mode_index) => write_item(line, mode_index)?,
+            }
+            Some(())
+        }
+        _ => None,
+    }
 }
 
 /// Writes `request` as a line with its checksum into `buffer`. Returns its
@@ -518,50 +704,22 @@ pub fn format_request(request: &Request, buffer: &mut [u8]) -> Option<usize> {
         line.field(body.verb().name());
         return line.finish();
     }
+    if request.capability == Capability::Light
+        && !matches!(
+            body,
+            RequestBody::List { .. }
+                | RequestBody::Modes { .. }
+                | RequestBody::Power { .. }
+                | RequestBody::Bright { .. }
+                | RequestBody::Color { .. }
+                | RequestBody::Mode { .. }
+        )
+    {
+        return None;
+    }
     line.field(request.capability.name());
     line.field(body.verb().name());
-    match *body {
-        RequestBody::List { index: Some(index) } => write_item(&mut line, index)?,
-        RequestBody::Reset { index } | RequestBody::Relax { index } => match index {
-            Index::All => line.field("*"),
-            Index::Item(index) => write_item(&mut line, index)?,
-        },
-        RequestBody::Set { index, setting } => {
-            write_item(&mut line, index)?;
-            line.field(setting.field().name());
-            match setting {
-                ServoSetting::Closed(value) | ServoSetting::Open(value) | ServoSetting::Speed(value) => {
-                    line.number(u32::from(value));
-                }
-                ServoSetting::Accel(value) => line.optional_number(value.map(u32::from)),
-                ServoSetting::Label(text) if is_valid_label(text) => line.field(text),
-                ServoSetting::Group(text) if is_valid_group(text) => line.field(text),
-                ServoSetting::Label(_) | ServoSetting::Group(_) => return None,
-            }
-        }
-        RequestBody::Move {
-            index,
-            target,
-            ms,
-            easing,
-        } => {
-            write_item(&mut line, index)?;
-            write_move_params(&mut line, target, ms, easing)?;
-        }
-        RequestBody::Moves {
-            mask,
-            target,
-            ms,
-            easing,
-        } => {
-            if mask == 0 {
-                return None;
-            }
-            line.hex(mask);
-            write_move_params(&mut line, target, ms, easing)?;
-        }
-        _ => {}
-    }
+    format_body(&mut line, request.capability, *body)?;
     line.finish()
 }
 
@@ -573,6 +731,7 @@ mod tests {
         servo: true,
         cmd: true,
         sys: true,
+        light: true,
     };
 
     fn format(request: &Request) -> Option<String> {
@@ -630,8 +789,7 @@ mod tests {
         // A capability this board doesn't answer for.
         let servo_only = CapabilitySet {
             servo: true,
-            cmd: false,
-            sys: false,
+            ..CapabilitySet::default()
         };
         assert!(matches!(
             parse_request(b"CAPI,BOARDA,CMD,LIST?", "BOARDA", servo_only),
@@ -759,6 +917,30 @@ mod tests {
                 ms: None,
                 easing: MoveEasing::EaseOut,
             }),
+            Request {
+                board: "BOARDA",
+                capability: Capability::Light,
+                body: RequestBody::Bright {
+                    index: Index::Item(0),
+                    percent: 101,
+                },
+            },
+            Request {
+                board: "BOARDA",
+                capability: Capability::Light,
+                body: RequestBody::Color {
+                    index: Index::Item(0),
+                    rgb: 0x0100_0000,
+                },
+            },
+            Request {
+                board: "BOARDA",
+                capability: Capability::Servo,
+                body: RequestBody::Power {
+                    index: Index::Item(0),
+                    on: true,
+                },
+            },
         ];
         for request in bad {
             assert_eq!(format(&request), None, "{request:?}");

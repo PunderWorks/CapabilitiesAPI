@@ -104,6 +104,44 @@ class SystemHandler {
   ~SystemHandler() {}
 };
 
+// Lighting zones (LIGHT v1): power/blackout, brightness, RGB color, modes.
+class LightHandler {
+ public:
+  virtual uint8_t lightCount() = 0;
+  // Fills in zone `index` (always below lightCount()). The board fills in
+  // record.index itself.
+  virtual void lightRecord(uint8_t index, LightRecord& record) = 0;
+  virtual Span lightModeName(uint8_t index, uint8_t modeIndex) {
+    (void)index;
+    (void)modeIndex;
+    return Span();
+  }
+  virtual Result setLightPower(uint8_t index, bool on) {
+    (void)index;
+    (void)on;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+  virtual Result setLightBrightness(uint8_t index, uint8_t percent) {
+    (void)index;
+    (void)percent;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+  virtual Result setLightColor(uint8_t index, uint32_t rgb) {
+    (void)index;
+    (void)rgb;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+  virtual Result setLightMode(uint8_t index, uint8_t modeIndex, bool random) {
+    (void)index;
+    (void)modeIndex;
+    (void)random;
+    return Result::failure(ErrorReason::kUnknown);
+  }
+
+ protected:
+  ~LightHandler() {}
+};
+
 // Capabilities that are only flags (docs/model.md#capabilities).
 constexpr uint8_t kOtaFlag = 1 << 0;
 constexpr uint8_t kCanFirmwareFlag = 1 << 1;
@@ -162,6 +200,8 @@ class Board {
   bool dirty() const { return dirty_; }
   // Attaches an optional board-level SYS v1 handler.
   void setSystemHandler(SystemHandler* system) { system_ = system; }
+  // Attaches an optional LIGHT v1 handler.
+  void setLightHandler(LightHandler* lights) { lights_ = lights; }
   // Space-separated flags aligned with commandPrefixes ("-" means empty flags
   // for that prefix index).
   void setCommandPrefixFlags(const char* flags) { commandPrefixFlags_ = flags; }
@@ -182,8 +222,11 @@ class Board {
   Span commandPrefixFlag(uint8_t index) const;
   Answer listServos(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer listCommands(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
+  Answer listLights(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
+  Answer listLightModes(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer servoWrite(const Request& request, char* out, size_t outSize);
   Answer systemWrite(const Request& request, char* out, size_t outSize);
+  Answer lightWrite(const Request& request, char* out, size_t outSize);
   Result moveServo(const Request& request);
   Result moveServos(const Request& request);
   uint8_t capabilityMask() const;
@@ -192,6 +235,7 @@ class Board {
   ServoHandler* servos_;
   CommandHandler* commands_;
   SystemHandler* system_;
+  LightHandler* lights_;
   const char* commandPrefixFlags_;
   uint16_t configRev_;
   bool dirty_;

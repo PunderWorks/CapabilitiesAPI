@@ -107,6 +107,16 @@ named! {
         Stop = "STOP",
         /// Reboot the board.
         Reboot = "REBOOT",
+        /// List named modes for a light zone.
+        Modes = "MODES?",
+        /// Set power/blackout on a light zone.
+        Power = "POWER",
+        /// Set brightness on a light zone.
+        Bright = "BRIGHT",
+        /// Set RGB color on a light zone.
+        Color = "COLOR",
+        /// Set active mode on a light zone.
+        Mode = "MODE",
     }
 }
 
@@ -133,6 +143,8 @@ named! {
         Prefix = "PREFIX",
         /// One parameter descriptor for a template command.
         Arg = "ARG",
+        /// One named mode of a light zone.
+        Mode = "MODE",
     }
 }
 
@@ -165,6 +177,8 @@ pub enum Capability {
     Cmd,
     /// `SYS`: board-level control.
     Sys,
+    /// `LIGHT`: lighting zones.
+    Light,
 }
 
 impl Capability {
@@ -176,6 +190,7 @@ impl Capability {
             Capability::Servo => "SERVO",
             Capability::Cmd => "CMD",
             Capability::Sys => "SYS",
+            Capability::Light => "LIGHT",
         }
     }
 
@@ -188,12 +203,14 @@ impl Capability {
             "SERVO" => Some(Capability::Servo),
             "CMD" => Some(Capability::Cmd),
             "SYS" => Some(Capability::Sys),
+            "LIGHT" => Some(Capability::Light),
             _ => None,
         }
     }
 }
 
 /// The capabilities a board answers requests for.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CapabilitySet {
     /// It answers SERVO requests.
@@ -202,6 +219,8 @@ pub struct CapabilitySet {
     pub cmd: bool,
     /// It answers SYS requests.
     pub sys: bool,
+    /// It answers LIGHT requests.
+    pub light: bool,
 }
 
 impl CapabilitySet {
@@ -213,6 +232,7 @@ impl CapabilitySet {
             Capability::Servo => self.servo,
             Capability::Cmd => self.cmd,
             Capability::Sys => self.sys,
+            Capability::Light => self.light,
         }
     }
 }
@@ -275,6 +295,45 @@ named! {
         EaseInOut = "IO",
         /// Bounce ease-out.
         BounceOut = "B",
+    }
+}
+
+/// A light zone's state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LightState {
+    /// Turned off.
+    #[default]
+    Off,
+    /// Turned on.
+    On,
+    /// In a fault.
+    Fault,
+    /// A state this crate doesn't know, read from a newer board. It can't be
+    /// written.
+    Unknown,
+}
+
+impl LightState {
+    /// The name on the wire, or `None` for `Unknown`.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self {
+            LightState::Off => Some("off"),
+            LightState::On => Some("on"),
+            LightState::Fault => Some("fault"),
+            LightState::Unknown => None,
+        }
+    }
+
+    /// The state with this wire name. Unknown names read as `Unknown`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "off" => LightState::Off,
+            "on" => LightState::On,
+            "fault" => LightState::Fault,
+            _ => LightState::Unknown,
+        }
     }
 }
 
@@ -376,9 +435,15 @@ mod tests {
             Capability::Servo,
             Capability::Cmd,
             Capability::Sys,
+            Capability::Light,
         ] {
             assert_eq!(Capability::from_name(capability.name()), Some(capability));
         }
+        for state in [LightState::Off, LightState::On, LightState::Fault] {
+            assert_eq!(LightState::from_name(state.name().unwrap()), state);
+        }
+        assert_eq!(LightState::Unknown.name(), None);
+        assert_eq!(LightState::from_name("dimming"), LightState::Unknown);
         for arg_type in [
             ArgType::Int,
             ArgType::Bool,
@@ -412,18 +477,17 @@ mod tests {
     fn capability_sets() {
         let servo = CapabilitySet {
             servo: true,
-            cmd: false,
-            sys: false,
+            ..CapabilitySet::default()
         };
         assert!(servo.contains(Capability::Servo));
         assert!(!servo.contains(Capability::Cmd));
         assert!(!servo.contains(Capability::Sys));
+        assert!(!servo.contains(Capability::Light));
         assert!(!servo.contains(Capability::Caps));
         assert!(
             CapabilitySet {
-                servo: false,
                 cmd: true,
-                sys: false,
+                ..CapabilitySet::default()
             }
             .contains(Capability::Cmd)
         );
@@ -433,6 +497,13 @@ mod tests {
                 ..CapabilitySet::default()
             }
             .contains(Capability::Sys)
+        );
+        assert!(
+            CapabilitySet {
+                light: true,
+                ..CapabilitySet::default()
+            }
+            .contains(Capability::Light)
         );
     }
 }

@@ -46,12 +46,13 @@ constexpr uint8_t kMaxIndex = 254;
 constexpr uint8_t kAllItems = 255;
 
 // The capability field of a line. kCaps is the roll call and discovery.
-enum class Capability : uint8_t { kCaps, kServo, kCmd, kSys, kOther };
+enum class Capability : uint8_t { kCaps, kServo, kCmd, kSys, kLight, kOther };
 
 // Bits for the capabilities a board answers requests for.
 constexpr uint8_t kServoCapability = 1 << 0;
 constexpr uint8_t kCmdCapability = 1 << 1;
 constexpr uint8_t kSysCapability = 1 << 2;
+constexpr uint8_t kLightCapability = 1 << 3;
 
 enum class Verb : uint8_t {
   kWho,
@@ -65,7 +66,12 @@ enum class Verb : uint8_t {
   kHome,
   kRelax,
   kStop,
-  kReboot
+  kReboot,
+  kModes,
+  kPower,
+  kBright,
+  kColor,
+  kMode
 };
 
 enum class ReplyKind : uint8_t {
@@ -79,11 +85,15 @@ enum class ReplyKind : uint8_t {
   kEnd,
   kPrefix,
   kArg,
+  kMode,
 };
 
 enum class ServoField : uint8_t { kClosed, kOpen, kSpeed, kAccel, kLabel, kGroup };
 
 enum class ServoState : uint8_t { kIdle, kMoving, kHeld, kFault, kUnknown };
+
+// State of a LIGHT zone. kUnknown is a state this library doesn't know.
+enum class LightState : uint8_t { kOff, kOn, kFault, kUnknown };
 
 // Easing curve for MOVE and MOVES. kLinear is the default (0).
 enum class MoveEasing : uint8_t { kLinear, kEaseIn, kEaseOut, kEaseInOut, kBounceOut };
@@ -121,6 +131,9 @@ bool servoFieldFromName(Span name, ServoField& field);
 
 const char* servoStateName(ServoState state);
 ServoState servoStateFromName(Span name);  // kUnknown when unknown
+
+const char* lightStateName(LightState state);
+LightState lightStateFromName(Span name);  // kUnknown when unknown
 
 const char* moveEasingName(MoveEasing easing);
 bool moveEasingFromName(Span name, MoveEasing& easing);

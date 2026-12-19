@@ -157,6 +157,36 @@ bool readCommandArg(FieldReader& fields, CommandArgRecord& arg) {
          readText(fields, 0, kMaxArgDetailLength, arg.detail);
 }
 
+bool readOptionalRgb(FieldReader& fields, bool& present, uint32_t& out) {
+  Span text;
+  present = false;
+  if (!fields.next(text) || text.empty()) return true;
+  if (!parseRgb(text, out)) return false;
+  present = true;
+  return true;
+}
+
+bool readLight(FieldReader& fields, LightRecord& light) {
+  Span state;
+  if (!(readNumber(fields, 0, kMaxIndex, light.index) && fields.next(light.group) &&
+        isValidGroup(light.group) && fields.next(light.flags) && isValidFlags(light.flags) &&
+        fields.next(state) && !state.empty())) {
+    return false;
+  }
+  light.state = lightStateFromName(state);
+  return readOptional(fields, 100, light.hasBrightness, light.brightness) &&
+         readOptionalRgb(fields, light.hasColor, light.color) &&
+         readOptional(fields, kMaxIndex, light.hasMode, light.mode) &&
+         readNumber(fields, 0, kMaxIndex, light.modeCount) && fields.next(light.label) &&
+         isValidLabel(light.label);
+}
+
+bool readLightMode(FieldReader& fields, LightModeRecord& mode) {
+  return readNumber(fields, 0, kMaxIndex, mode.zoneIndex) &&
+         readNumber(fields, 0, kMaxIndex, mode.modeIndex) && fields.next(mode.label) &&
+         !mode.label.empty() && isValidLabel(mode.label);
+}
+
 bool readBody(FieldReader& fields, Reply& reply) {
   bool caps = reply.capability == Capability::kCaps;
   switch (reply.kind) {
@@ -171,6 +201,7 @@ bool readBody(FieldReader& fields, Reply& reply) {
     case ReplyKind::kRecord:
       if (reply.capability == Capability::kServo) return readServo(fields, reply.servo);
       if (reply.capability == Capability::kCmd) return readCommand(fields, reply.command);
+      if (reply.capability == Capability::kLight) return readLight(fields, reply.light);
       return false;
     case ReplyKind::kOk:
       return fields.next(reply.verb) && readEchoedIndex(fields, reply);
@@ -189,6 +220,8 @@ bool readBody(FieldReader& fields, Reply& reply) {
       return true;
     case ReplyKind::kArg:
       return reply.capability == Capability::kCmd && readCommandArg(fields, reply.arg);
+    case ReplyKind::kMode:
+      return reply.capability == Capability::kLight && readLightMode(fields, reply.lightMode);
   }
   return false;
 }
@@ -290,6 +323,24 @@ void writeBody(LineWriter& line, const Reply& reply) {
         } else if (!command.group.empty()) {
           line.field(command.group);
         }
+      } else if (reply.capability == Capability::kLight) {
+        const LightRecord& light = reply.light;
+        if (light.index > kMaxIndex || !isValidGroup(light.group) || !isValidFlags(light.flags) ||
+            light.state == LightState::kUnknown ||
+            (light.hasBrightness && light.brightness > 100) ||
+            (light.hasMode && light.mode > kMaxIndex) || light.modeCount > kMaxIndex ||
+            !isValidLabel(light.label)) {
+          line.fail();
+        }
+        line.number(light.index);
+        line.field(light.group);
+        line.field(light.flags);
+        line.field(lightStateName(light.state));
+        line.optionalNumber(light.hasBrightness, light.brightness);
+        line.optionalRgb(light.hasColor, light.color);
+        line.optionalNumber(light.hasMode, light.mode);
+        line.number(light.modeCount);
+        line.field(light.label);
       } else {
         line.fail();
       }
@@ -330,6 +381,17 @@ void writeBody(LineWriter& line, const Reply& reply) {
       line.field(reply.text);
       if (!reply.flags.empty()) line.field(reply.flags);
       return;
+    case ReplyKind::kMode: {
+      const LightModeRecord& mode = reply.lightMode;
+      if (reply.capability != Capability::kLight || mode.zoneIndex > kMaxIndex ||
+          mode.modeIndex > kMaxIndex || mode.label.empty() || !isValidLabel(mode.label)) {
+        line.fail();
+      }
+      line.number(mode.zoneIndex);
+      line.number(mode.modeIndex);
+      line.field(mode.label);
+      return;
+    }
   }
   line.fail();
 }

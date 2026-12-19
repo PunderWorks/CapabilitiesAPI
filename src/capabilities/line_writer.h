@@ -29,6 +29,9 @@ class LineWriter {
   void signedNumber(int32_t value);
   void optionalSignedNumber(bool present, int32_t value);
   void hex(uint32_t value);
+  // Writes ',' followed by 6 uppercase hex digits (RRGGBB); fails if > 0xFFFFFF.
+  void rgb(uint32_t value);
+  void optionalRgb(bool present, uint32_t value);
   // Appends characters to the current field, with no comma before them.
   void append(char c);
 

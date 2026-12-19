@@ -29,7 +29,9 @@ uint16_t highEnd(const ServoRecord& servo) {
 bool isWrite(Verb verb) {
   return verb == Verb::kSet || verb == Verb::kSave || verb == Verb::kReset ||
          verb == Verb::kMove || verb == Verb::kMoves || verb == Verb::kHome ||
-         verb == Verb::kRelax || verb == Verb::kStop || verb == Verb::kReboot;
+         verb == Verb::kRelax || verb == Verb::kStop || verb == Verb::kReboot ||
+         verb == Verb::kPower || verb == Verb::kBright || verb == Verb::kColor ||
+         verb == Verb::kMode;
 }
 
 Span tokenAt(const char* text, uint8_t index) {
@@ -84,6 +86,7 @@ Board::Board(const BoardDescription& description, ServoHandler* servos, CommandH
       servos_(servos),
       commands_(commands),
       system_(nullptr),
+      lights_(nullptr),
       commandPrefixFlags_(nullptr),
       configRev_(configRev),
       dirty_(false) {
@@ -98,7 +101,8 @@ void Board::settingsChanged() {
 uint8_t Board::capabilityMask() const {
   return static_cast<uint8_t>((servos_ ? kServoCapability : 0) |
                               (commands_ ? kCmdCapability : 0) |
-                              (system_ ? kSysCapability : 0));
+                              (system_ ? kSysCapability : 0) |
+                              (lights_ ? kLightCapability : 0));
 }
 
 BoardInfo Board::info() const {
@@ -156,8 +160,11 @@ Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out
     case Verb::kCapsQuery:
       return discovery(request, lineIndex, out, outSize);
     case Verb::kList:
-      return request.capability == Capability::kServo ? listServos(request, lineIndex, out, outSize)
-                                                      : listCommands(request, lineIndex, out, outSize);
+      if (request.capability == Capability::kServo) return listServos(request, lineIndex, out, outSize);
+      if (request.capability == Capability::kLight) return listLights(request, lineIndex, out, outSize);
+      return listCommands(request, lineIndex, out, outSize);
+    case Verb::kModes:
+      return listLightModes(request, lineIndex, out, outSize);
     default:
       break;
   }
@@ -165,6 +172,7 @@ Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out
   // later page never runs it again.
   if (!isWrite(request.verb) || lineIndex != 0) return nothing();
   if (request.capability == Capability::kSys) return systemWrite(request, out, outSize);
+  if (request.capability == Capability::kLight) return lightWrite(request, out, outSize);
   return servoWrite(request, out, outSize);
 }
 
@@ -229,6 +237,12 @@ Answer Board::discovery(const Request& request, uint8_t lineIndex, char* out, si
     cap.entry.name = Span::of(capabilityName(Capability::kSys));
     cap.entry.hasCount = false;
     cap.entry.count = 0;
+    return write(cap, true, out, outSize);
+  }
+  if (lights_ && lineIndex == line++) {
+    cap.entry.name = Span::of(capabilityName(Capability::kLight));
+    cap.entry.hasCount = true;
+    cap.entry.count = lights_->lightCount();
     return write(cap, true, out, outSize);
   }
   for (const FlagCapability& flag : kFlagCapabilities) {
@@ -350,6 +364,88 @@ Answer Board::systemWrite(const Request& request, char* out, size_t outSize) {
 
   Reply reply = baseReply(request, ReplyKind::kOk);
   reply.verb = request.verbName;
+  return write(reply, false, out, outSize);
+}
+
+Answer Board::listLights(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const {
+  uint8_t count = lights_->lightCount();
+  uint8_t first = 0;
+  uint8_t records = count;
+  if (request.hasIndex) {
+    if (request.index >= count) {
+      return lineIndex == 0 ? error(request, ErrorReason::kIndex, out, outSize) : nothing();
+    }
+    first = request.index;
+    records = 1;
+  }
+  if (lineIndex < records) {
+    Reply reply = baseReply(request, ReplyKind::kRecord);
+    reply.light = LightRecord();
+    lights_->lightRecord(static_cast<uint8_t>(first + lineIndex), reply.light);
+    reply.light.index = static_cast<uint8_t>(first + lineIndex);
+    return write(reply, true, out, outSize);
+  }
+  if (lineIndex == records) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  return nothing();
+}
+
+Answer Board::listLightModes(const Request& request, uint8_t lineIndex, char* out,
+                             size_t outSize) const {
+  if (request.index >= lights_->lightCount()) {
+    return lineIndex == 0 ? error(request, ErrorReason::kIndex, out, outSize) : nothing();
+  }
+  LightRecord rec = LightRecord();
+  lights_->lightRecord(request.index, rec);
+  if (lineIndex < rec.modeCount) {
+    Reply reply = baseReply(request, ReplyKind::kMode);
+    reply.lightMode.zoneIndex = request.index;
+    reply.lightMode.modeIndex = lineIndex;
+    reply.lightMode.label = lights_->lightModeName(request.index, lineIndex);
+    return write(reply, true, out, outSize);
+  }
+  if (lineIndex == rec.modeCount) {
+    return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
+  }
+  return nothing();
+}
+
+Answer Board::lightWrite(const Request& request, char* out, size_t outSize) {
+  bool oneZone = request.hasIndex && request.index != kAllItems;
+  if (oneZone && request.index >= lights_->lightCount()) {
+    return error(request, ErrorReason::kIndex, out, outSize);
+  }
+  Result result = Result::failure(ErrorReason::kUnknown);
+  switch (request.verb) {
+    case Verb::kPower:
+      result = lights_->setLightPower(request.index, request.value != 0);
+      break;
+    case Verb::kBright:
+      result = lights_->setLightBrightness(request.index, static_cast<uint8_t>(request.value));
+      break;
+    case Verb::kColor:
+      result = lights_->setLightColor(request.index, request.color);
+      break;
+    case Verb::kMode: {
+      LightRecord rec = LightRecord();
+      lights_->lightRecord(request.index, rec);
+      if (request.randomMode && !rec.flags.contains('R')) {
+        return error(request, ErrorReason::kUnknown, out, outSize);
+      }
+      if (!request.randomMode && request.value >= rec.modeCount) {
+        return error(request, ErrorReason::kRange, out, outSize);
+      }
+      result = lights_->setLightMode(request.index, static_cast<uint8_t>(request.value),
+                                     request.randomMode);
+      break;
+    }
+    default:
+      break;
+  }
+  if (!result.ok) return error(request, result.reason, out, outSize);
+  Reply reply = baseReply(request, ReplyKind::kOk);
+  reply.verb = request.verbName;
+  reply.hasIndex = request.hasIndex;
+  reply.index = request.index;
   return write(reply, false, out, outSize);
 }
 

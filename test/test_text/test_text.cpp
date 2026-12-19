@@ -82,6 +82,11 @@ void test_parse_hex(void) {
   TEST_ASSERT_EQUAL(10, v);
   TEST_ASSERT_FALSE(parseHex(S(""), v));
   TEST_ASSERT_FALSE(parseHex(S("123456789"), v));
+  TEST_ASSERT_TRUE(parseRgb(S("00FF80"), v));
+  TEST_ASSERT_EQUAL_HEX32(0x00FF80, v);
+  TEST_ASSERT_FALSE(parseRgb(S("FFF"), v));
+  TEST_ASSERT_FALSE(parseRgb(S("00ff80"), v));
+  TEST_ASSERT_FALSE(parseRgb(S("1234567"), v));
   TEST_ASSERT_FALSE(parseHex(S("ff"), v));
   TEST_ASSERT_FALSE(parseHex(S("G"), v));
 }
@@ -198,6 +203,15 @@ void test_names(void) {
   TEST_ASSERT_EQUAL_STRING("", argTypeName(ArgType::kUnknown));
   TEST_ASSERT_EQUAL(ArgType::kEnum, argTypeFromName(S("enum")));
   TEST_ASSERT_EQUAL(ArgType::kUnknown, argTypeFromName(S("custom")));
+  TEST_ASSERT_EQUAL_STRING("LIGHT", capabilityName(Capability::kLight));
+  TEST_ASSERT_EQUAL(Capability::kLight, capabilityFromName(S("LIGHT")));
+  TEST_ASSERT_EQUAL_STRING("MODES?", verbName(Verb::kModes));
+  TEST_ASSERT_EQUAL_STRING("COLOR", verbName(Verb::kColor));
+  TEST_ASSERT_EQUAL_STRING("MODE", replyKindName(ReplyKind::kMode));
+  TEST_ASSERT_EQUAL_STRING("on", lightStateName(LightState::kOn));
+  TEST_ASSERT_EQUAL_STRING("", lightStateName(LightState::kUnknown));
+  TEST_ASSERT_EQUAL(LightState::kFault, lightStateFromName(S("fault")));
+  TEST_ASSERT_EQUAL(LightState::kUnknown, lightStateFromName(S("dimming")));
 }
 
 void test_checksum(void) {
@@ -232,10 +246,16 @@ void test_line_writer(void) {
   line.signedNumber(static_cast<int32_t>(-2147483647L - 1L));
   line.optionalSignedNumber(false, 0);
   line.optionalSignedNumber(true, 42);
+  line.rgb(0x000FA0);
+  line.optionalRgb(false, 0);
   line.freeText(Span::of("a, b * c"));
   size_t length = line.finish();
   TEST_ASSERT_EQUAL(strlen(buffer), length);
-  TEST_ASSERT_EQUAL_STRING_LEN("CAPI,B,0,ABCDEF01,0,,-2147483648,,42,a, b * c*", buffer, length - 2);
+  TEST_ASSERT_EQUAL_STRING_LEN("CAPI,B,0,ABCDEF01,0,,-2147483648,,42,000FA0,,a, b * c*", buffer,
+                               length - 2);
+  LineWriter badRgb(buffer, sizeof(buffer), kMaxReplyLength, false);
+  badRgb.rgb(0x01000000);
+  TEST_ASSERT_EQUAL(0, badRgb.finish());
 
   // A comma inside a field, or `*` inside a request's text field.
   LineWriter comma(buffer, sizeof(buffer), kMaxReplyLength, false);

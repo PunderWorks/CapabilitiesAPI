@@ -184,8 +184,54 @@ bool supports(Capability capability, uint8_t capabilities) {
       return (capabilities & kCmdCapability) != 0;
     case Capability::kSys:
       return (capabilities & kSysCapability) != 0;
+    case Capability::kLight:
+      return (capabilities & kLightCapability) != 0;
     default:
       return false;
+  }
+}
+
+RequestStatus readLight(FieldReader& fields, Request& request) {
+  switch (request.verb) {
+    case Verb::kList:
+      return readList(fields, request);
+    case Verb::kModes:
+      return readIndex(fields, false, request);
+    case Verb::kPower: {
+      RequestStatus status = readIndex(fields, true, request);
+      return status == RequestStatus::kOk ? readNumber(fields, 1, request) : status;
+    }
+    case Verb::kBright: {
+      RequestStatus status = readIndex(fields, true, request);
+      return status == RequestStatus::kOk ? readNumber(fields, 100, request) : status;
+    }
+    case Verb::kColor: {
+      RequestStatus status = readIndex(fields, true, request);
+      if (status != RequestStatus::kOk) return status;
+      Span text;
+      if (!fields.next(text) || !parseRgb(text, request.color)) {
+        return fail(request, ErrorReason::kSyntax);
+      }
+      return RequestStatus::kOk;
+    }
+    case Verb::kMode: {
+      RequestStatus status = readIndex(fields, false, request);
+      if (status != RequestStatus::kOk) return status;
+      Span text;
+      if (!fields.next(text) || text.empty()) return fail(request, ErrorReason::kSyntax);
+      if (text.equals("R")) {
+        request.randomMode = true;
+        return RequestStatus::kOk;
+      }
+      uint32_t value = 0;
+      NumberStatus number = parseDecimal(text, kMaxIndex, value);
+      if (number != NumberStatus::kOk) return failNumber(request, number);
+      request.hasValue = true;
+      request.value = static_cast<uint16_t>(value);
+      return RequestStatus::kOk;
+    }
+    default:
+      return fail(request, ErrorReason::kUnknown);
   }
 }
 
@@ -255,6 +301,7 @@ RequestStatus parseRequest(const char* line, size_t size, const char* boardId,
   if (!verbFromName(verb, request.verb)) return fail(request, ErrorReason::kUnknown);
 
   if (request.capability == Capability::kServo) return readServo(fields, request);
+  if (request.capability == Capability::kLight) return readLight(fields, request);
   if (request.capability == Capability::kSys) {
     return isSysVerb(request.verb) ? RequestStatus::kOk : fail(request, ErrorReason::kUnknown);
   }
@@ -288,7 +335,16 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
     return line.finish();
   }
 
-  if (request.capability != Capability::kServo && request.capability != Capability::kCmd) return 0;
+  if (request.capability != Capability::kServo && request.capability != Capability::kCmd &&
+      request.capability != Capability::kLight) {
+    return 0;
+  }
+  if (request.capability == Capability::kLight && request.verb != Verb::kList &&
+      request.verb != Verb::kModes && request.verb != Verb::kPower &&
+      request.verb != Verb::kBright && request.verb != Verb::kColor &&
+      request.verb != Verb::kMode) {
+    return 0;
+  }
   line.field(capabilityName(request.capability));
   line.field(verbName(request.verb));
   bool needsIndex = request.verb != Verb::kList && request.verb != Verb::kSave &&
@@ -297,7 +353,9 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
   if (request.verb == Verb::kMoves && request.hasIndex) return 0;
   if (request.hasIndex) {
     bool all = request.index == kAllItems;
-    bool allAllowed = request.verb == Verb::kReset || request.verb == Verb::kRelax;
+    bool allAllowed = request.verb == Verb::kReset || request.verb == Verb::kRelax ||
+                      request.verb == Verb::kPower || request.verb == Verb::kBright ||
+                      request.verb == Verb::kColor;
     if (all && !allAllowed) return 0;
     if (all) {
       line.field("*");
@@ -337,6 +395,27 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
       if (request.mask == 0) return 0;
       line.hex(request.mask);
       if (!writeMoveParams(line, request)) return 0;
+      break;
+    case Verb::kPower:
+      if (!request.hasValue || request.value > 1) return 0;
+      line.number(request.value);
+      break;
+    case Verb::kBright:
+      if (!request.hasValue || request.value > 100) return 0;
+      line.number(request.value);
+      break;
+    case Verb::kColor:
+      if (request.color > 0xFFFFFFUL) return 0;
+      line.rgb(request.color);
+      break;
+    case Verb::kMode:
+      if (request.randomMode) {
+        line.field("R");
+      } else if (request.hasValue && request.value <= kMaxIndex) {
+        line.number(request.value);
+      } else {
+        return 0;
+      }
       break;
     default:
       break;

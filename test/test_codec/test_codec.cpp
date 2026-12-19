@@ -165,6 +165,36 @@ void test_worst_case_lengths(void) {
   prefix.text = repeat('P', kMaxPrefixLength);
   prefix.flags = S("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
   TEST_ASSERT_EQUAL(70, formatReply(prefix, line, sizeof(line)));
+
+  Request color = Request();
+  color.board = S("BOARDA");
+  color.capability = Capability::kLight;
+  color.verb = Verb::kColor;
+  color.hasIndex = true;
+  color.index = 254;
+  color.color = 0xFFFFFF;
+  TEST_ASSERT_EQUAL(37, formatRequest(color, line, sizeof(line)));
+
+  Reply light = baseReply(Capability::kLight, ReplyKind::kRecord);
+  light.light.index = 254;
+  light.light.group = repeat('G', kMaxGroupLength);
+  light.light.flags = S("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  light.light.state = LightState::kFault;
+  light.light.hasBrightness = true;
+  light.light.brightness = 100;
+  light.light.hasColor = true;
+  light.light.color = 0xFFFFFF;
+  light.light.hasMode = true;
+  light.light.mode = 254;
+  light.light.modeCount = 254;
+  light.light.label = repeat('L', kMaxLabelLength);
+  TEST_ASSERT_EQUAL(134, formatReply(light, line, sizeof(line)));
+
+  Reply lightMode = baseReply(Capability::kLight, ReplyKind::kMode);
+  lightMode.lightMode.zoneIndex = 254;
+  lightMode.lightMode.modeIndex = 254;
+  lightMode.lightMode.label = repeat('M', kMaxLabelLength);
+  TEST_ASSERT_EQUAL(58, formatReply(lightMode, line, sizeof(line)));
   // Too long, with a space, lowercase flag, or not on CAPS: not written.
   prefix.flags = S("i");
   TEST_ASSERT_EQUAL(0, formatReply(prefix, line, sizeof(line)));
@@ -341,6 +371,28 @@ void test_format_request_refusals(void) {
   TEST_ASSERT_NOT_EQUAL(0, formatRequest(sys, line, sizeof(line)));
   sys.verb = Verb::kHome;
   TEST_ASSERT_EQUAL(0, formatRequest(sys, line, sizeof(line)));  // invalid SYS verb
+
+  Request light = Request();
+  light.board = S("BOARDA");
+  light.capability = Capability::kLight;
+  light.verb = Verb::kHome;
+  TEST_ASSERT_EQUAL(0, formatRequest(light, line, sizeof(line)));  // invalid LIGHT verb
+  light.verb = Verb::kBright;
+  light.hasIndex = true;
+  light.index = kAllItems;
+  light.hasValue = true;
+  light.value = 101;
+  TEST_ASSERT_EQUAL(0, formatRequest(light, line, sizeof(line)));  // > 100
+  light.verb = Verb::kColor;
+  light.color = 0x01000000;
+  TEST_ASSERT_EQUAL(0, formatRequest(light, line, sizeof(line)));  // > 0xFFFFFF
+  light.verb = Verb::kPower;
+  light.value = 2;
+  TEST_ASSERT_EQUAL(0, formatRequest(light, line, sizeof(line)));  // > 1
+  light.verb = Verb::kMode;
+  light.index = 0;
+  light.hasValue = false;
+  TEST_ASSERT_EQUAL(0, formatRequest(light, line, sizeof(line)));  // missing mode
 }
 
 bool parseLine(const char* body, Reply& reply) {
@@ -452,6 +504,12 @@ void test_format_reply_refusals(void) {
   arg.capability = Capability::kCaps;
   arg.arg.type = ArgType::kInt;
   TEST_ASSERT_EQUAL(0, formatReply(arg, line, sizeof(line)));
+  Reply light = baseReply(Capability::kLight, ReplyKind::kRecord);
+  light.light.state = LightState::kUnknown;
+  TEST_ASSERT_EQUAL(0, formatReply(light, line, sizeof(line)));
+  Reply mode = baseReply(Capability::kLight, ReplyKind::kMode);
+  mode.lightMode.label = S("");
+  TEST_ASSERT_EQUAL(0, formatReply(mode, line, sizeof(line)));
 
   Reply err = baseReply(Capability::kServo, ReplyKind::kError);
   err.verb = S("MOVE");

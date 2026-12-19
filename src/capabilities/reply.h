@@ -62,6 +62,29 @@ struct CommandArgRecord {
   Span detail;  // '|'-separated choices for enum, unit for int
 };
 
+// One lighting zone, from a LIGHT,REC line.
+struct LightRecord {
+  uint8_t index;
+  Span group;
+  Span flags;  // P power, B brightness, C color, M modes, R random
+  LightState state;
+  bool hasBrightness;
+  uint8_t brightness;  // 0-100
+  bool hasColor;
+  uint32_t color;  // 0x000000..0xFFFFFF
+  bool hasMode;
+  uint8_t mode;
+  uint8_t modeCount;
+  Span label;
+};
+
+// One named mode of a lighting zone, from a LIGHT,MODE line.
+struct LightModeRecord {
+  uint8_t zoneIndex;
+  uint8_t modeIndex;
+  Span label;
+};
+
 // One capability a board supports, from a CAP line.
 struct CapabilityEntry {
   Span name;
@@ -94,6 +117,8 @@ struct Reply {
   ServoRecord servo;      // REC of SERVO
   CommandRecord command;  // REC of CMD
   CommandArgRecord arg;   // ARG of CMD
+  LightRecord light;      // REC of LIGHT
+  LightModeRecord lightMode;  // MODE of LIGHT
 
   Span verb;           // OK, ERR: the request's verb, as it was received
   ErrorReason reason;  // ERR

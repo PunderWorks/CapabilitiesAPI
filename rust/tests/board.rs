@@ -3,8 +3,9 @@
 
 use capabilities::{
     ArgType, Board, BoardDescription, ChecksumStatus, CommandArgRecord, CommandHandler, CommandRecord,
-    ErrorReason, FlagCapabilities, Index, MAX_REPLY_LENGTH, MoveEasing, ServoHandler, ServoMove, ServoRecord,
-    ServoSetting, ServoState, SystemHandler, check_checksum, move_duration_ms, percent_to_us,
+    ErrorReason, FlagCapabilities, Index, LightHandler, LightModeTarget, LightRecord, LightState,
+    MAX_REPLY_LENGTH, MoveEasing, ServoHandler, ServoMove, ServoRecord, ServoSetting, ServoState,
+    SystemHandler, check_checksum, move_duration_ms, percent_to_us,
 };
 
 struct FakeServo {
@@ -138,8 +139,8 @@ fn description(text: &'static str) -> BoardDescription<'static> {
 
 /// Every line of the answer to `request` from line `from`, without
 /// checksums, joined by `|`. Empty lines show as `-`.
-fn ask<S: ServoHandler, C: CommandHandler, Y: SystemHandler>(
-    board: &mut Board<'_, S, C, Y>,
+fn ask<S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler>(
+    board: &mut Board<'_, S, C, Y, L>,
     request: &str,
     from: u8,
 ) -> String {
@@ -412,6 +413,138 @@ fn rich_commands_and_sys() {
         ask(&mut empty, "CAPI,BOARDA,SYS,REBOOT", 0),
         "CAPI,BOARDA,SYS,ERR,REBOOT,-,unknown"
     );
+}
+
+struct FakeLights {
+    power: bool,
+    bright: u8,
+    color: u32,
+    mode: u8,
+    last_random: bool,
+    calls: usize,
+}
+
+impl LightHandler for FakeLights {
+    fn light_count(&self) -> u8 {
+        2
+    }
+    fn light_record(&self, index: u8) -> LightRecord<'_> {
+        if index == 0 {
+            LightRecord {
+                group: "Body/DataPanel",
+                flags: "PBCMR",
+                state: if self.power {
+                    LightState::On
+                } else {
+                    LightState::Off
+                },
+                brightness: Some(self.bright),
+                color: Some(self.color),
+                mode: Some(self.mode),
+                mode_count: 3,
+                label: "Data Panel",
+                ..LightRecord::default()
+            }
+        } else {
+            LightRecord {
+                group: "Head/Periscope",
+                flags: "PM",
+                state: LightState::Off,
+                mode: Some(0),
+                mode_count: 2,
+                label: "Light Kit",
+                ..LightRecord::default()
+            }
+        }
+    }
+    fn light_mode_name(&self, _: u8, mode_index: u8) -> &str {
+        ["Off", "Obi Wan", "Sith"][usize::from(mode_index)]
+    }
+    fn set_light_power(&mut self, _: Index, on: bool) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.power = on;
+        Ok(())
+    }
+    fn set_light_brightness(&mut self, _: Index, percent: u8) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.bright = percent;
+        Ok(())
+    }
+    fn set_light_color(&mut self, _: Index, rgb: u32) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        self.color = rgb;
+        Ok(())
+    }
+    fn set_light_mode(&mut self, _: u8, mode: LightModeTarget) -> Result<(), ErrorReason> {
+        self.calls += 1;
+        match mode {
+            LightModeTarget::Random => self.last_random = true,
+            LightModeTarget::Index(m) => {
+                self.last_random = false;
+                self.mode = m;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn lights() {
+    let lights = FakeLights {
+        power: false,
+        bright: 50,
+        color: 0x0000_FF80,
+        mode: 1,
+        last_random: false,
+        calls: 0,
+    };
+    let mut board = Board::new(description(""), 5).with_lights(lights);
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,CAPS?", 0),
+        "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,5,0,Board A|\
+         CAPI,BOARDA,CAPS,CAP,LIGHT,1,2|CAPI,BOARDA,CAPS,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,LIGHT,LIST?", 0),
+        "CAPI,BOARDA,LIGHT,REC,0,Body/DataPanel,PBCMR,off,50,00FF80,1,3,Data Panel|\
+         CAPI,BOARDA,LIGHT,REC,1,Head/Periscope,PM,off,,,0,2,Light Kit|\
+         CAPI,BOARDA,LIGHT,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,LIGHT,MODES?,0", 0),
+        "CAPI,BOARDA,LIGHT,MODE,0,0,Off|CAPI,BOARDA,LIGHT,MODE,0,1,Obi Wan|\
+         CAPI,BOARDA,LIGHT,MODE,0,2,Sith|CAPI,BOARDA,LIGHT,END"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,LIGHT,POWER,*,1*8E", 0),
+        "CAPI,BOARDA,LIGHT,OK,POWER,-"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,LIGHT,BRIGHT,0,80", 0),
+        "CAPI,BOARDA,LIGHT,OK,BRIGHT,0"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,LIGHT,COLOR,0,FF00AA", 0),
+        "CAPI,BOARDA,LIGHT,OK,COLOR,0"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,LIGHT,MODE,0,R", 0),
+        "CAPI,BOARDA,LIGHT,OK,MODE,0"
+    );
+    assert!(board.lights().unwrap().last_random);
+    assert_eq!(board.config_rev(), 5);
+    assert!(!board.dirty());
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,LIGHT,MODE,1,R", 0),
+        "CAPI,BOARDA,LIGHT,ERR,MODE,1,unknown"
+    );
+    assert_eq!(
+        ask(&mut board, "CAPI,BOARDA,LIGHT,MODE,0,3", 0),
+        "CAPI,BOARDA,LIGHT,ERR,MODE,0,range"
+    );
+    let calls = board.lights().unwrap().calls;
+    assert_eq!(ask(&mut board, "CAPI,BOARDA,LIGHT,POWER,0,0", 1), "-");
+    assert_eq!(board.lights().unwrap().calls, calls);
 }
 
 #[test]

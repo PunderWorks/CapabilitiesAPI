@@ -4,13 +4,15 @@ namespace capabilities {
 
 namespace {
 
-const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD", "SYS"};
-const char* const kVerbNames[] = {"WHO?",  "CAPS?", "LIST?", "SET",   "SAVE",  "RESET",
-                                  "MOVE", "MOVES", "HOME",  "RELAX", "STOP",  "REBOOT"};
-const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP",    "REC",
-                                       "OK",   "ERR", "END",  "PREFIX", "ARG"};
+const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD", "SYS", "LIGHT"};
+const char* const kVerbNames[] = {"WHO?",   "CAPS?", "LIST?",  "SET",   "SAVE",  "RESET",
+                                  "MOVE",   "MOVES", "HOME",   "RELAX", "STOP",  "REBOOT",
+                                  "MODES?", "POWER", "BRIGHT", "COLOR", "MODE"};
+const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP",    "REC", "OK",
+                                       "ERR",  "END", "PREFIX", "ARG", "MODE"};
 const char* const kServoFieldNames[] = {"CLOSED", "OPEN", "SPEED", "ACCEL", "LABEL", "GROUP"};
 const char* const kServoStateNames[] = {"idle", "moving", "held", "fault"};
+const char* const kLightStateNames[] = {"off", "on", "fault"};
 const char* const kMoveEasingNames[] = {"L", "I", "O", "IO", "B"};
 const char* const kArgTypeNames[] = {"int", "bool", "enum", "rgb", "str"};
 const char* const kErrorReasonNames[] = {"unknown", "syntax",   "index",   "range",     "managed",
@@ -75,6 +77,16 @@ const char* servoStateName(ServoState state) {
 ServoState servoStateFromName(Span name) {
   ServoState state = ServoState::kUnknown;
   lookup(kServoStateNames, name, state);
+  return state;
+}
+
+const char* lightStateName(LightState state) {
+  return nameAt(kLightStateNames, static_cast<uint8_t>(state));
+}
+
+LightState lightStateFromName(Span name) {
+  LightState state = LightState::kUnknown;
+  lookup(kLightStateNames, name, state);
   return state;
 }
 

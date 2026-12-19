@@ -10,9 +10,12 @@ use crate::protocol::{
     PROTOCOL_VERSION,
 };
 use crate::reply::{
-    BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, Reply, ReplyBody, ServoRecord, format_reply,
+    BoardInfo, CapabilityEntry, CommandArgRecord, CommandRecord, LightModeRecord, LightRecord, Reply,
+    ReplyBody, ServoRecord, format_reply,
 };
-use crate::request::{Index, MoveTarget, ParsedRequest, Request, RequestBody, ServoSetting, parse_request};
+use crate::request::{
+    Index, LightModeTarget, MoveTarget, ParsedRequest, Request, RequestBody, ServoSetting, parse_request,
+};
 
 const CAPABILITY_VERSION: u8 = 1;
 
@@ -287,6 +290,89 @@ impl<T: SystemHandler + ?Sized> SystemHandler for &mut T {
     }
 }
 
+/// Lighting zones (`LIGHT` v1): power/blackout, brightness, RGB color, modes.
+pub trait LightHandler {
+    /// How many light zones there are.
+    fn light_count(&self) -> u8;
+    /// Zone `index` (always below [`light_count`](Self::light_count)). The
+    /// board fills in the record's `index` itself.
+    fn light_record(&self, index: u8) -> LightRecord<'_>;
+    /// Name of mode `mode_index` on zone `index`.
+    #[allow(clippy::unnecessary_literal_bound)]
+    fn light_mode_name(&self, _index: u8, _mode_index: u8) -> &str {
+        ""
+    }
+    /// `LIGHT,POWER`: turns zone `index` (or all) off/on.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn set_light_power(&mut self, _index: Index, _on: bool) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `LIGHT,BRIGHT`: sets brightness (`0..=100`) on zone `index` (or all).
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn set_light_brightness(&mut self, _index: Index, _percent: u8) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `LIGHT,COLOR`: sets RGB color on zone `index` (or all).
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn set_light_color(&mut self, _index: Index, _rgb: u32) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+    /// `LIGHT,MODE`: selects a mode or random mode on zone `index`.
+    ///
+    /// # Errors
+    ///
+    /// The reason the ERR reply gives.
+    fn set_light_mode(&mut self, _index: u8, _mode: LightModeTarget) -> Result<(), ErrorReason> {
+        Err(ErrorReason::Unknown)
+    }
+}
+
+/// A board with no `LIGHT` handler. It can't be built.
+#[derive(Debug)]
+pub enum NoLights {}
+
+impl LightHandler for NoLights {
+    fn light_count(&self) -> u8 {
+        match *self {}
+    }
+    fn light_record(&self, _: u8) -> LightRecord<'_> {
+        match *self {}
+    }
+}
+
+impl<T: LightHandler + ?Sized> LightHandler for &mut T {
+    fn light_count(&self) -> u8 {
+        (**self).light_count()
+    }
+    fn light_record(&self, index: u8) -> LightRecord<'_> {
+        (**self).light_record(index)
+    }
+    fn light_mode_name(&self, index: u8, mode_index: u8) -> &str {
+        (**self).light_mode_name(index, mode_index)
+    }
+    fn set_light_power(&mut self, index: Index, on: bool) -> Result<(), ErrorReason> {
+        (**self).set_light_power(index, on)
+    }
+    fn set_light_brightness(&mut self, index: Index, percent: u8) -> Result<(), ErrorReason> {
+        (**self).set_light_brightness(index, percent)
+    }
+    fn set_light_color(&mut self, index: Index, rgb: u32) -> Result<(), ErrorReason> {
+        (**self).set_light_color(index, rgb)
+    }
+    fn set_light_mode(&mut self, index: u8, mode: LightModeTarget) -> Result<(), ErrorReason> {
+        (**self).set_light_mode(index, mode)
+    }
+}
+
 /// Capabilities that are only flags (`docs/model.md`, "Capabilities").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlagCapabilities {
@@ -334,11 +420,12 @@ pub struct Answer {
 
 /// Answers CAPI requests for one board.
 #[derive(Debug)]
-pub struct Board<'d, S = NoServos, C = NoCommands, Y = NoSystem> {
+pub struct Board<'d, S = NoServos, C = NoCommands, Y = NoSystem, L = NoLights> {
     description: BoardDescription<'d>,
     servos: Option<S>,
     commands: Option<C>,
     system: Option<Y>,
+    lights: Option<L>,
     prefix_flags: &'d [&'d str],
     config_rev: u16,
     dirty: bool,
@@ -347,9 +434,9 @@ pub struct Board<'d, S = NoServos, C = NoCommands, Y = NoSystem> {
 }
 
 impl<'d> Board<'d> {
-    /// A board with no servos, commands, or system handler. `config_rev` is
-    /// where `config_rev` starts: the value kept in storage, or a random one
-    /// when the board can't keep it (`docs/model.md`).
+    /// A board with no servos, commands, system, or light handler.
+    /// `config_rev` is where `config_rev` starts: the value kept in storage,
+    /// or a random one when the board can't keep it (`docs/model.md`).
     #[must_use]
     pub fn new(description: BoardDescription<'d>, config_rev: u16) -> Self {
         Board {
@@ -357,6 +444,7 @@ impl<'d> Board<'d> {
             servos: None,
             commands: None,
             system: None,
+            lights: None,
             prefix_flags: &[],
             config_rev,
             dirty: false,
@@ -366,14 +454,15 @@ impl<'d> Board<'d> {
     }
 }
 
-impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler> Board<'d, S, C, Y> {
+impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler, L: LightHandler> Board<'d, S, C, Y, L> {
     /// The same board, with servos: SERVO is reported and answered.
-    pub fn with_servos<T: ServoHandler>(self, servos: T) -> Board<'d, T, C, Y> {
+    pub fn with_servos<T: ServoHandler>(self, servos: T) -> Board<'d, T, C, Y, L> {
         Board {
             description: self.description,
             servos: Some(servos),
             commands: self.commands,
             system: self.system,
+            lights: self.lights,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -383,12 +472,13 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler> Board<'d, S, C, Y
     }
 
     /// The same board, with commands: CMD is reported and answered.
-    pub fn with_commands<T: CommandHandler>(self, commands: T) -> Board<'d, S, T, Y> {
+    pub fn with_commands<T: CommandHandler>(self, commands: T) -> Board<'d, S, T, Y, L> {
         Board {
             description: self.description,
             servos: self.servos,
             commands: Some(commands),
             system: self.system,
+            lights: self.lights,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
@@ -398,18 +488,45 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler> Board<'d, S, C, Y
     }
 
     /// The same board, with a `SYS` v1 handler.
-    pub fn with_system<T: SystemHandler>(self, system: T) -> Board<'d, S, C, T> {
+    pub fn with_system<T: SystemHandler>(self, system: T) -> Board<'d, S, C, T, L> {
         Board {
             description: self.description,
             servos: self.servos,
             commands: self.commands,
             system: Some(system),
+            lights: self.lights,
             prefix_flags: self.prefix_flags,
             config_rev: self.config_rev,
             dirty: self.dirty,
             last_nonce: self.last_nonce,
             last_nonce_length: self.last_nonce_length,
         }
+    }
+
+    /// The same board, with a `LIGHT` v1 handler.
+    pub fn with_lights<T: LightHandler>(self, lights: T) -> Board<'d, S, C, Y, T> {
+        Board {
+            description: self.description,
+            servos: self.servos,
+            commands: self.commands,
+            system: self.system,
+            lights: Some(lights),
+            prefix_flags: self.prefix_flags,
+            config_rev: self.config_rev,
+            dirty: self.dirty,
+            last_nonce: self.last_nonce,
+            last_nonce_length: self.last_nonce_length,
+        }
+    }
+
+    /// The light handler, if the board has one.
+    pub fn lights(&self) -> Option<&L> {
+        self.lights.as_ref()
+    }
+
+    /// The light handler, if the board has one, to inspect or update.
+    pub fn lights_mut(&mut self) -> Option<&mut L> {
+        self.lights.as_mut()
     }
 
     /// Sets optional flags aligned with `description.command_prefixes`.
@@ -481,6 +598,7 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler> Board<'d, S, C, Y
             servo: self.servos.is_some(),
             cmd: self.commands.is_some(),
             sys: self.system.is_some(),
+            light: self.lights.is_some(),
         }
     }
 
@@ -513,11 +631,16 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler> Board<'d, S, C, Y
             RequestBody::List { index } if request.capability == Capability::Servo => {
                 self.list_servos(&request, index, line_index, out)
             }
+            RequestBody::List { index } if request.capability == Capability::Light => {
+                self.list_lights(&request, index, line_index, out)
+            }
             RequestBody::List { index } => self.list_commands(&request, index, line_index, out),
+            RequestBody::Modes { index } => self.list_light_modes(&request, index, line_index, out),
             // A write has a one-line reply, and is carried out only at line
             // 0, so a later page never runs it again.
             _ if line_index != 0 => Answer::default(),
             _ if request.capability == Capability::Sys => self.system_write(&request, out),
+            _ if request.capability == Capability::Light => self.light_write(&request, out),
             _ => self.servo_write(&request, out),
         }
     }
@@ -619,6 +742,11 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler> Board<'d, S, C, Y
                     .map(|commands| entry(Capability::Cmd.name(), Some(commands.command_count()))),
             )
             .chain(self.system.as_ref().map(|_| entry(Capability::Sys.name(), None)))
+            .chain(
+                self.lights
+                    .as_ref()
+                    .map(|lights| entry(Capability::Light.name(), Some(lights.light_count()))),
+            )
             .chain(flags.ota.then(|| entry("OTA", None)))
             .chain(flags.can_firmware.then(|| entry("CANFW", None)))
             .chain(flags.wifi_ap.then(|| entry("WIFIAP", None)))
@@ -772,6 +900,97 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler> Board<'d, S, C, Y
         }
     }
 
+    fn list_lights(&self, request: &Request, index: Option<u8>, line_index: u8, out: &mut [u8]) -> Answer {
+        let Some(lights) = self.lights.as_ref() else {
+            return Answer::default();
+        };
+        let (first, records) = match index {
+            Some(index) if index >= lights.light_count() => {
+                return if line_index == 0 {
+                    self.error(request, ErrorReason::Index, out)
+                } else {
+                    Answer::default()
+                };
+            }
+            Some(index) => (index, 1),
+            None => (0, lights.light_count()),
+        };
+        let capability = request.capability.name();
+        if line_index < records {
+            let index = first + line_index;
+            let record = LightRecord {
+                index,
+                ..lights.light_record(index)
+            };
+            return self.write(capability, ReplyBody::Light(record), true, out);
+        }
+        if line_index == records {
+            return self.write(capability, ReplyBody::End, false, out);
+        }
+        Answer::default()
+    }
+
+    fn list_light_modes(&self, request: &Request, index: u8, line_index: u8, out: &mut [u8]) -> Answer {
+        let Some(lights) = self.lights.as_ref() else {
+            return Answer::default();
+        };
+        if index >= lights.light_count() {
+            return if line_index == 0 {
+                self.error(request, ErrorReason::Index, out)
+            } else {
+                Answer::default()
+            };
+        }
+        let rec = lights.light_record(index);
+        let capability = request.capability.name();
+        if line_index < rec.mode_count {
+            let mode = LightModeRecord {
+                zone_index: index,
+                mode_index: line_index,
+                label: lights.light_mode_name(index, line_index),
+            };
+            return self.write(capability, ReplyBody::LightMode(mode), true, out);
+        }
+        if line_index == rec.mode_count {
+            return self.write(capability, ReplyBody::End, false, out);
+        }
+        Answer::default()
+    }
+
+    fn light_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
+        let Some(lights) = self.lights.as_mut() else {
+            return Answer::default();
+        };
+        if let Some(Index::Item(index)) = request.body.index()
+            && index >= lights.light_count()
+        {
+            return self.error(request, ErrorReason::Index, out);
+        }
+        let result = match request.body {
+            RequestBody::Power { index, on } => lights.set_light_power(index, on),
+            RequestBody::Bright { index, percent } => lights.set_light_brightness(index, percent),
+            RequestBody::Color { index, rgb } => lights.set_light_color(index, rgb),
+            RequestBody::Mode { index, mode } => {
+                let rec = lights.light_record(index);
+                match mode {
+                    LightModeTarget::Random if !rec.flags.contains('R') => Err(ErrorReason::Unknown),
+                    LightModeTarget::Index(m) if m >= rec.mode_count => Err(ErrorReason::Range),
+                    _ => lights.set_light_mode(index, mode),
+                }
+            }
+            _ => Err(ErrorReason::Unknown),
+        };
+        if let Err(reason) = result {
+            self.error(request, reason, out)
+        } else {
+            let body = ReplyBody::Ok {
+                verb: request.body.verb().name(),
+                index: echoed(request.body.index()),
+            };
+            self.write(request.capability.name(), body, false, out)
+        }
+    }
+
     fn servo_write(&mut self, request: &Request, out: &mut [u8]) -> Answer {
         let Some(servos) = self.servos.as_mut() else {
             return Answer::default();
@@ -839,7 +1058,12 @@ impl<'d, S: ServoHandler, C: CommandHandler, Y: SystemHandler> Board<'d, S, C, Y
             | RequestBody::List { .. }
             | RequestBody::Stop
             | RequestBody::SysReset
-            | RequestBody::Reboot => {
+            | RequestBody::Reboot
+            | RequestBody::Modes { .. }
+            | RequestBody::Power { .. }
+            | RequestBody::Bright { .. }
+            | RequestBody::Color { .. }
+            | RequestBody::Mode { .. } => {
                 unreachable!("answered before writes")
             }
         };

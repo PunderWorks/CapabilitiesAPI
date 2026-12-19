@@ -3,9 +3,10 @@
 //! the expected fields, and formatting it gives the line back.
 
 use capabilities::{
-    ArgType, CapabilitySet, Index, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH, MoveEasing, MoveTarget,
-    ParsedRequest, Reply, ReplyBody, Request, RequestBody, RequestError, ServoSetting, ServoState,
-    check_checksum, format_reply, format_request, parse_reply, parse_request, write_checksum,
+    ArgType, CapabilitySet, Index, LightModeTarget, LightState, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH,
+    MoveEasing, MoveTarget, ParsedRequest, Reply, ReplyBody, Request, RequestBody, RequestError,
+    ServoSetting, ServoState, check_checksum, format_reply, format_request, parse_reply, parse_request,
+    write_checksum,
 };
 use serde_json::Value;
 
@@ -14,6 +15,7 @@ const CAPABILITIES: CapabilitySet = CapabilitySet {
     servo: true,
     cmd: true,
     sys: true,
+    light: true,
 };
 
 /// The `key=value;...` form, sorted, that the C++ test compares too: a nested
@@ -114,6 +116,13 @@ fn render_request(request: &Request) -> String {
                 items.raw("easing", easing.name());
             }
         }
+        RequestBody::Power { on, .. } => items.raw("on", u8::from(on)),
+        RequestBody::Bright { percent, .. } => items.raw("percent", percent),
+        RequestBody::Color { rgb, .. } => items.raw("color", format!("{rgb:06X}")),
+        RequestBody::Mode { mode, .. } => match mode {
+            LightModeTarget::Index(m) => items.raw("mode", m),
+            LightModeTarget::Random => items.raw("mode", "R"),
+        },
         _ => {}
     }
     items.render()
@@ -125,6 +134,18 @@ fn render_error(error: &RequestError) -> String {
     items.nullable("n", error.index);
     items.raw("reason", error.reason.name());
     items.render()
+}
+
+fn render_light(items: &mut Items, light: &capabilities::LightRecord) {
+    items.raw("n", light.index);
+    items.raw("group", light.group);
+    items.raw("flags", light.flags);
+    items.raw("state", light.state.name().unwrap_or("unknown"));
+    items.nullable("brightness", light.brightness);
+    items.nullable("color", light.color.map(|c| format!("{c:06X}")));
+    items.nullable("mode", light.mode);
+    items.raw("mode_count", light.mode_count);
+    items.raw("label", light.label);
 }
 
 fn render_reply(reply: &Reply) -> String {
@@ -212,6 +233,12 @@ fn render_reply(reply: &Reply) -> String {
             if !flags.is_empty() {
                 items.raw("flags", flags);
             }
+        }
+        ReplyBody::Light(light) => render_light(&mut items, &light),
+        ReplyBody::LightMode(mode) => {
+            items.raw("n", mode.zone_index);
+            items.raw("m", mode.mode_index);
+            items.raw("label", mode.label);
         }
     }
     items.render()
@@ -316,6 +343,7 @@ fn replies() {
             // A state or arg type this crate doesn't know can't be written back.
             if matches!(reply.body, ReplyBody::Servo(servo) if servo.state == ServoState::Unknown)
                 || matches!(reply.body, ReplyBody::CommandArg(arg) if arg.arg_type == ArgType::Unknown)
+                || matches!(reply.body, ReplyBody::Light(light) if light.state == LightState::Unknown)
             {
                 let mut buffer = [0u8; MAX_REPLY_LENGTH];
                 assert_eq!(format_reply(&reply, &mut buffer), None, "{where_}");

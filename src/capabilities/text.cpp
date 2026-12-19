@@ -132,6 +132,10 @@ bool parseHex(Span text, uint32_t& value) {
   return true;
 }
 
+bool parseRgb(Span text, uint32_t& value) {
+  return text.size == 6 && parseHex(text, value);
+}
+
 bool isPrintable(const char* text, size_t size) {
   for (size_t i = 0; i < size; ++i) {
     if (text[i] < 0x20 || text[i] > 0x7E) return false;

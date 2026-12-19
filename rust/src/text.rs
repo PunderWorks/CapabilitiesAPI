@@ -126,6 +126,12 @@ pub fn parse_hex(text: &str) -> Option<u32> {
     })
 }
 
+/// Exactly 6 uppercase hex digits (`RRGGBB`), returning `0x000000..=0xFFFFFF`.
+#[must_use]
+pub fn parse_rgb(text: &str) -> Option<u32> {
+    (text.len() == 6).then(|| parse_hex(text)).flatten()
+}
+
 /// Printable ASCII only (0x20-0x7E).
 #[must_use]
 pub fn is_printable(text: &[u8]) -> bool {
@@ -305,6 +311,12 @@ mod tests {
         assert_eq!(parse_hex("123456789"), None);
         assert_eq!(parse_hex("1a"), None);
         assert_eq!(parse_hex("G"), None);
+        assert_eq!(parse_rgb("00FF80"), Some(0x0000_FF80));
+        assert_eq!(parse_rgb("FFFFFF"), Some(0x00FF_FFFF));
+        assert_eq!(parse_rgb("000000"), Some(0));
+        for bad in ["", "FFF", "00ff80", "1234567", "GGGGGG"] {
+            assert_eq!(parse_rgb(bad), None, "{bad}");
+        }
     }
 
     #[test]
