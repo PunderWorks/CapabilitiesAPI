@@ -379,6 +379,57 @@ void test_with_a_board(void) {
   TEST_ASSERT_EQUAL(4, client.board(0).configRev);
 }
 
+class ClientWifiAp : public WifiApHandler {
+ public:
+  bool on = false;
+  void wifiApStatus(WifiApStatus& s) override {
+    s.state = on ? WifiApState::kOn : WifiApState::kOff;
+    s.ssid = Span::of("BoardA-AP");
+    s.ip = on ? Span::of("192.168.4.1") : Span();
+  }
+  Result setWifiApEnabled(bool enabled) override {
+    on = enabled;
+    return Result::success();
+  }
+};
+
+void test_client_wifi_ap(void) {
+  BoardLink link;
+  FakeListener events;
+  StaticCapiClient<2> client(1, link, events, 11);
+  BoardDescription desc = {"BOARDA", "Board A", "ESP32-C3", "2.0.0", "2026-12-01", "", kWifiApFlag, nullptr};
+  Board board(desc, nullptr, nullptr, 5);
+  ClientWifiAp wifiAp;
+  board.setWifiApHandler(&wifiAp);
+  link.board = &board;
+  link.client = &client;
+
+  client.startRollCall(0);
+  client.tick(750);
+  client.tick(1500);
+  events.take();
+
+  Request req = Request();
+  req.capability = Capability::kWifiAp;
+  req.verb = Verb::kStatus;
+  TEST_ASSERT_TRUE(client.send(0, req, 2000));
+  TEST_ASSERT_EQUAL_STRING("line 0 STAT|line 0 END|done 0 complete", events.take());
+
+  req.verb = Verb::kOn;
+  TEST_ASSERT_TRUE(client.send(0, req, 2500));
+  TEST_ASSERT_EQUAL_STRING("line 0 OK|done 0 complete", events.take());
+  TEST_ASSERT_TRUE(wifiAp.on);
+  TEST_ASSERT_EQUAL(5, board.configRev());
+  TEST_ASSERT_FALSE(board.dirty());
+
+  // Flag-only board answers STATUS? with ERR.
+  Board flagOnly(desc, nullptr, nullptr, 5);
+  link.board = &flagOnly;
+  req.verb = Verb::kStatus;
+  TEST_ASSERT_TRUE(client.send(0, req, 3000));
+  TEST_ASSERT_EQUAL_STRING("line 0 ERR|done 0 complete", events.take());
+}
+
 }  // namespace
 
 void setUp(void) {}
@@ -393,5 +444,6 @@ int main(int, char**) {
   RUN_TEST(test_protocol_and_capacity);
   RUN_TEST(test_nonces);
   RUN_TEST(test_with_a_board);
+  RUN_TEST(test_client_wifi_ap);
   return UNITY_END();
 }

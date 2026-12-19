@@ -115,7 +115,7 @@ Each **capability** entry:
 | `PARAM` | 1 | parameters | Generic typed remote configuration and calibration parameters. [Below](#param). |
 | `OTA` | 1 | none | Flag: the board can be updated over Wi-Fi, in its own way. How is not specified |
 | `CANFW` | 1 | none | Flag: the board takes firmware over CAN, so a client can flash it over the bus |
-| `WIFIAP` | 1 | none | Flag: the board can run a Wi-Fi access point |
+| `WIFIAP` | 1 / 2 | none | v1 flag-only: the board can run a Wi-Fi access point. v2 adds live status (`STATUS?`) and runtime `ON`/`OFF` control. [Below](#wifiap). |
 
 A new capability gets a row here in the PR that adds it.
 
@@ -383,6 +383,33 @@ Each **option** entry (`OPTS?`):
 | `SET` | Changes live value of parameter `n` (validated against `R` flag, type, `int` bounds, `bool` `0`/`1`, and `enum` options). Bumps `config_rev` and sets `dirty` |
 | `SAVE` | Saves live parameters to persistent storage and clears `dirty` |
 | `RESET` | Restores firmware defaults for parameter `n` or `*`. Bumps `config_rev` and sets `dirty` |
+
+## WIFIAP
+
+Reports live Wi-Fi access point status and optionally enables or disables the AP at runtime.
+
+- **Version 1 (`CAP,WIFIAP,1`):** flag-only. The board advertises that it can run a Wi-Fi AP, and
+  requests to `WIFIAP` return `unknown`.
+- **Version 2 (`CAP,WIFIAP,2`):** controllable. Supports `STATUS?`, `ON`, and `OFF`. A board with a
+  `WIFIAP` v2 handler reports only `CAP,WIFIAP,2`, never a duplicate `CAP,WIFIAP,1` flag line.
+
+Status fields:
+
+| Field | Type | Limits | Meaning |
+|---|---|---|---|
+| `state` | enum | `off`, `on` | Current runtime AP state. Unknown state reads as `unknown` |
+| `ssid` | text | 0–32 printable chars, not `,` | The AP network name (may be empty if off or unknown) |
+| `ip` | text | 0–39 printable chars, not `,` | The AP IP address, e.g. `192.168.4.1` (empty when off or unknown) |
+
+| Operation | Effect |
+|---|---|
+| `STATUS?` | Returns the AP status (`STAT`) followed by `END` |
+| `ON` | Enables the SoftAP at runtime. Replies `OK` or `ERR` (e.g. `readonly`) |
+| `OFF` | Disables the SoftAP at runtime. Replies `OK` or `ERR` (e.g. `readonly`) |
+
+`ON` and `OFF` are runtime-only with no auto-off timer: they do **not** persist to flash or change
+the board's boot default, and they do **not** bump `config_rev` or set `dirty`. After a reboot (for
+example after a Wi-Fi firmware update), the board returns to its boot default.
 
 ## Out of scope for v1
 

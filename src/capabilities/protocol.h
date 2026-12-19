@@ -44,12 +44,25 @@ constexpr uint8_t kMaxArgDetailLength = 48;
 constexpr uint8_t kMaxTelemUnitLength = 8;
 constexpr uint8_t kMaxTelemValueLength = 24;
 constexpr uint8_t kMaxParamValueLength = 16;
+constexpr uint8_t kMaxWifiApSsidLength = 32;
+constexpr uint8_t kMaxWifiApIpLength = 39;
 constexpr uint8_t kMaxIndex = 254;
 // The index of a request that names every item (`*`).
 constexpr uint8_t kAllItems = 255;
 
 // The capability field of a line. kCaps is the roll call and discovery.
-enum class Capability : uint8_t { kCaps, kServo, kCmd, kSys, kLight, kAxis, kTelem, kParam, kOther };
+enum class Capability : uint8_t {
+  kCaps,
+  kServo,
+  kCmd,
+  kSys,
+  kLight,
+  kAxis,
+  kTelem,
+  kParam,
+  kWifiAp,
+  kOther
+};
 
 // Bits for the capabilities a board answers requests for.
 constexpr uint8_t kServoCapability = 1 << 0;
@@ -59,6 +72,7 @@ constexpr uint8_t kLightCapability = 1 << 3;
 constexpr uint8_t kAxisCapability = 1 << 4;
 constexpr uint8_t kTelemCapability = 1 << 5;
 constexpr uint8_t kParamCapability = 1 << 6;
+constexpr uint8_t kWifiApCapability = 1 << 7;
 
 enum class Verb : uint8_t {
   kWho,
@@ -81,7 +95,10 @@ enum class Verb : uint8_t {
   kRel,
   kVel,
   kPoll,
-  kOpts
+  kOpts,
+  kStatus,
+  kOn,
+  kOff
 };
 
 enum class ReplyKind : uint8_t {
@@ -98,6 +115,7 @@ enum class ReplyKind : uint8_t {
   kMode,
   kVal,
   kOpt,
+  kStat,
 };
 
 enum class ServoField : uint8_t { kClosed, kOpen, kSpeed, kAccel, kLabel, kGroup };
@@ -133,6 +151,9 @@ enum class TelemType : uint8_t { kInt, kDec, kBool, kStr, kUnknown };
 
 // Parameter type for PARAM,REC. kUnknown is a type this library doesn't know.
 enum class ParamType : uint8_t { kInt, kBool, kEnum, kStr, kUnknown };
+
+// State of a board's Wi-Fi access point (WIFIAP v2).
+enum class WifiApState : uint8_t { kOff, kOn, kUnknown };
 
 // kOther is a reason this library doesn't know, read from a newer board.
 enum class ErrorReason : uint8_t {
@@ -185,6 +206,9 @@ TelemType telemTypeFromName(Span name);  // kUnknown when unknown
 
 const char* paramTypeName(ParamType type);
 ParamType paramTypeFromName(Span name);  // kUnknown when unknown
+
+const char* wifiApStateName(WifiApState state);
+WifiApState wifiApStateFromName(Span name);  // kUnknown when unknown
 
 const char* errorReasonName(ErrorReason reason);
 ErrorReason errorReasonFromName(Span name);  // kOther when unknown

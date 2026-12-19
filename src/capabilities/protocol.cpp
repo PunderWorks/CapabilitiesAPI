@@ -4,13 +4,14 @@ namespace capabilities {
 
 namespace {
 
-const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD",   "SYS",
-                                        "LIGHT", "AXIS",  "TELEM", "PARAM"};
-const char* const kVerbNames[] = {"WHO?",   "CAPS?", "LIST?",  "SET",   "SAVE",   "RESET", "MOVE",
-                                  "MOVES",  "HOME",  "RELAX",  "STOP",  "REBOOT", "MODES?", "POWER",
-                                  "BRIGHT", "COLOR", "MODE",   "REL",   "VEL",    "POLL?",  "OPTS?"};
+const char* const kCapabilityNames[] = {"CAPS", "SERVO", "CMD",   "SYS",    "LIGHT",
+                                        "AXIS", "TELEM", "PARAM", "WIFIAP"};
+const char* const kVerbNames[] = {"WHO?",   "CAPS?", "LIST?",  "SET",     "SAVE", "RESET", "MOVE",
+                                  "MOVES",  "HOME",  "RELAX",  "STOP",    "REBOOT", "MODES?",
+                                  "POWER",  "BRIGHT", "COLOR", "MODE",    "REL",  "VEL",   "POLL?",
+                                  "OPTS?",  "STATUS?", "ON",   "OFF"};
 const char* const kReplyKindNames[] = {"HERE", "HDR", "DESC", "CAP",    "REC", "OK",  "ERR",
-                                       "END",  "PREFIX", "ARG", "MODE", "VAL", "OPT"};
+                                       "END",  "PREFIX", "ARG", "MODE", "VAL", "OPT", "STAT"};
 const char* const kServoFieldNames[] = {"CLOSED", "OPEN", "SPEED", "ACCEL", "LABEL", "GROUP"};
 const char* const kServoStateNames[] = {"idle", "moving", "held", "fault"};
 const char* const kLightStateNames[] = {"off", "on", "fault"};
@@ -21,6 +22,7 @@ const char* const kMoveEasingNames[] = {"L", "I", "O", "IO", "B"};
 const char* const kArgTypeNames[] = {"int", "bool", "enum", "rgb", "str"};
 const char* const kTelemTypeNames[] = {"int", "dec", "bool", "str"};
 const char* const kParamTypeNames[] = {"int", "bool", "enum", "str"};
+const char* const kWifiApStateNames[] = {"off", "on"};
 const char* const kErrorReasonNames[] = {"unknown", "syntax",   "index",   "range",     "managed",
                                          "readonly", "storage", "stopped", "interlock"};
 
@@ -152,6 +154,16 @@ ParamType paramTypeFromName(Span name) {
   ParamType type = ParamType::kUnknown;
   lookup(kParamTypeNames, name, type);
   return type;
+}
+
+const char* wifiApStateName(WifiApState state) {
+  return nameAt(kWifiApStateNames, static_cast<uint8_t>(state));
+}
+
+WifiApState wifiApStateFromName(Span name) {
+  WifiApState state = WifiApState::kUnknown;
+  lookup(kWifiApStateNames, name, state);
+  return state;
 }
 
 const char* errorReasonName(ErrorReason reason) {

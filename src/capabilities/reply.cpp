@@ -251,6 +251,17 @@ bool readParamOpt(FieldReader& fields, ParamOptionRecord& opt) {
          readText(fields, 1, kMaxParamValueLength, opt.value);
 }
 
+bool readWifiApStat(FieldReader& fields, WifiApStatus& wifiAp) {
+  Span state;
+  if (!(fields.next(state) && !state.empty() &&
+        readText(fields, 0, kMaxWifiApSsidLength, wifiAp.ssid) &&
+        readText(fields, 0, kMaxWifiApIpLength, wifiAp.ip))) {
+    return false;
+  }
+  wifiAp.state = wifiApStateFromName(state);
+  return true;
+}
+
 bool readBody(FieldReader& fields, Reply& reply) {
   bool caps = reply.capability == Capability::kCaps;
   switch (reply.kind) {
@@ -293,6 +304,8 @@ bool readBody(FieldReader& fields, Reply& reply) {
       return reply.capability == Capability::kTelem && readTelemVal(fields, reply.telemVal);
     case ReplyKind::kOpt:
       return reply.capability == Capability::kParam && readParamOpt(fields, reply.paramOpt);
+    case ReplyKind::kStat:
+      return reply.capability == Capability::kWifiAp && readWifiApStat(fields, reply.wifiAp);
   }
   return false;
 }
@@ -532,6 +545,16 @@ void writeBody(LineWriter& line, const Reply& reply) {
       line.number(opt.paramIndex);
       line.number(opt.optionIndex);
       writeText(line, opt.value, 1, kMaxParamValueLength);
+      return;
+    }
+    case ReplyKind::kStat: {
+      const WifiApStatus& wifiAp = reply.wifiAp;
+      if (reply.capability != Capability::kWifiAp || wifiAp.state == WifiApState::kUnknown) {
+        line.fail();
+      }
+      line.field(wifiApStateName(wifiAp.state));
+      writeText(line, wifiAp.ssid, 0, kMaxWifiApSsidLength);
+      writeText(line, wifiAp.ip, 0, kMaxWifiApIpLength);
       return;
     }
   }

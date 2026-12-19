@@ -5,7 +5,8 @@ use crate::protocol::{
     ArgType, AxisState, AxisUnit, Capability, ErrorReason, LightState, MAX_ARG_DEFAULT_LENGTH,
     MAX_ARG_DETAIL_LENGTH, MAX_BOARD_TYPE_LENGTH, MAX_COMMAND_LENGTH, MAX_DESCRIPTION_LENGTH,
     MAX_FIRMWARE_LENGTH, MAX_INDEX, MAX_NAME_LENGTH, MAX_PARAM_VALUE_LENGTH, MAX_REPLY_LENGTH,
-    MAX_TELEM_UNIT_LENGTH, MAX_TELEM_VALUE_LENGTH, ParamType, ReplyKind, ServoState, TelemType,
+    MAX_TELEM_UNIT_LENGTH, MAX_TELEM_VALUE_LENGTH, MAX_WIFI_AP_IP_LENGTH, MAX_WIFI_AP_SSID_LENGTH, ParamType,
+    ReplyKind, ServoState, TelemType, WifiApState,
 };
 use crate::text::{
     FieldReader, is_printable, is_valid_board_id, is_valid_capability_name, is_valid_channel, is_valid_date,
@@ -237,6 +238,17 @@ pub struct ParamOptionRecord<'a> {
     pub value: &'a str,
 }
 
+/// Runtime Wi-Fi AP status, from a `WIFIAP,STAT` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WifiApStatus<'a> {
+    /// Current runtime AP state.
+    pub state: WifiApState,
+    /// AP SSID (`0..=32` printable ASCII chars, no `,`).
+    pub ssid: &'a str,
+    /// AP IP address (`0..=39` printable ASCII chars, no `,`), empty if off/unknown.
+    pub ip: &'a str,
+}
+
 /// What a reply line says, by kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplyBody<'a> {
@@ -278,6 +290,8 @@ pub enum ReplyBody<'a> {
     Param(ParamRecord<'a>),
     /// `OPT` of PARAM.
     ParamOpt(ParamOptionRecord<'a>),
+    /// `STAT` of WIFIAP.
+    WifiApStatus(WifiApStatus<'a>),
     /// `OK`: a write was carried out.
     Ok {
         /// The request's verb, as received.
@@ -323,6 +337,7 @@ impl ReplyBody<'_> {
             | ReplyBody::Param(_) => ReplyKind::Record,
             ReplyBody::TelemVal(_) => ReplyKind::Val,
             ReplyBody::ParamOpt(_) => ReplyKind::Opt,
+            ReplyBody::WifiApStatus(_) => ReplyKind::Stat,
             ReplyBody::CommandArg(_) => ReplyKind::Arg,
             ReplyBody::LightMode(_) => ReplyKind::Mode,
             ReplyBody::Ok { .. } => ReplyKind::Ok,
@@ -691,6 +706,13 @@ fn read_param_opt<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
     }))
 }
 
+fn read_wifi_ap_stat<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
+    let state = WifiApState::from_name(fields.next().filter(|s| !s.is_empty())?);
+    let ssid = text(fields, 0, MAX_WIFI_AP_SSID_LENGTH)?;
+    let ip = text(fields, 0, MAX_WIFI_AP_IP_LENGTH)?;
+    Some(ReplyBody::WifiApStatus(WifiApStatus { state, ssid, ip }))
+}
+
 fn read_body<'a>(
     fields: &mut FieldReader<'a>,
     capability: Capability,
@@ -718,12 +740,13 @@ fn read_body<'a>(
             Capability::Axis => read_axis(fields),
             Capability::Telem => read_telem(fields),
             Capability::Param => read_param(fields),
-            Capability::Caps | Capability::Sys => None,
+            Capability::Caps | Capability::Sys | Capability::WifiAp => None,
         },
         ReplyKind::Arg if capability == Capability::Cmd => read_command_arg(fields),
         ReplyKind::Mode if capability == Capability::Light => read_light_mode(fields),
         ReplyKind::Val if capability == Capability::Telem => read_telem_val(fields),
         ReplyKind::Opt if capability == Capability::Param => read_param_opt(fields),
+        ReplyKind::Stat if capability == Capability::WifiAp => read_wifi_ap_stat(fields),
         ReplyKind::Here
         | ReplyKind::Header
         | ReplyKind::Capability
@@ -731,7 +754,8 @@ fn read_body<'a>(
         | ReplyKind::Arg
         | ReplyKind::Mode
         | ReplyKind::Val
-        | ReplyKind::Opt => None,
+        | ReplyKind::Opt
+        | ReplyKind::Stat => None,
         ReplyKind::Ok => {
             let verb = fields.next()?;
             let index = echoed_index(fields).ok()?;
@@ -982,6 +1006,18 @@ fn write_command(line: &mut LineWriter, capability: Option<Capability>, command:
     }
 }
 
+fn write_wifi_ap_stat(line: &mut LineWriter, capability: Option<Capability>, status: &WifiApStatus) {
+    if capability != Some(Capability::WifiAp) {
+        line.fail();
+    }
+    match status.state.name() {
+        Some(state) => line.field(state),
+        None => line.fail(),
+    }
+    write_text(line, status.ssid, 0, MAX_WIFI_AP_SSID_LENGTH);
+    write_text(line, status.ip, 0, MAX_WIFI_AP_IP_LENGTH);
+}
+
 fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &ReplyBody) {
     let caps = capability == Some(Capability::Caps);
     let needs = |line: &mut LineWriter, ok: bool| {
@@ -1047,6 +1083,7 @@ fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &Repl
             write_index(line, opt.option_index);
             write_text(line, opt.value, 1, MAX_PARAM_VALUE_LENGTH);
         }
+        ReplyBody::WifiApStatus(status) => write_wifi_ap_stat(line, capability, status),
         ReplyBody::LightMode(mode) => {
             needs(
                 line,

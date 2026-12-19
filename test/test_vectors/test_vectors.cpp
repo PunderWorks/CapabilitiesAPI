@@ -19,7 +19,7 @@ namespace {
 const char kBoardId[] = "BOARDA";
 const uint8_t kCapabilities = kServoCapability | kCmdCapability | kSysCapability |
                               kLightCapability | kAxisCapability | kTelemCapability |
-                              kParamCapability;
+                              kParamCapability | kWifiApCapability;
 
 // Builds the canonical `key=value;...` form vector_header.py writes.
 class Items {
@@ -300,6 +300,12 @@ void renderReply(const Reply& r, Items& items) {
       items.number("o", r.paramOpt.optionIndex);
       items.text("value", r.paramOpt.value);
       break;
+    case ReplyKind::kStat:
+      items.raw("state", r.wifiAp.state == WifiApState::kUnknown ? "unknown"
+                                                                 : wifiApStateName(r.wifiAp.state));
+      items.text("ssid", r.wifiAp.ssid);
+      items.text("ip", r.wifiAp.ip);
+      break;
   }
 }
 
@@ -407,8 +413,10 @@ void test_replies(void) {
       bool unknownParam = reply.kind == ReplyKind::kRecord &&
                           reply.capability == Capability::kParam &&
                           reply.param.type == ParamType::kUnknown;
+      bool unknownWifiAp = reply.kind == ReplyKind::kStat &&
+                           reply.wifiAp.state == WifiApState::kUnknown;
       if (!unknownState && !unknownArgType && !unknownLightState && !unknownAxis &&
-          !unknownTelem && !unknownParam) {
+          !unknownTelem && !unknownParam && !unknownWifiAp) {
         char formatted[kReplyBufferSize];
         TEST_ASSERT_NOT_EQUAL_MESSAGE(0, formatReply(reply, formatted, sizeof(formatted)), where);
         // Formatting then parsing again reads the same.
