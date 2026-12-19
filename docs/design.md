@@ -224,6 +224,22 @@ Fields are separated by commas and come in a fixed order. Every line starts `CAP
   on-demand paced multi-line reply state. Keeping that logic in the portable core lets every board
   reuse one tested implementation and keeps the WCB adapter thin.
 
+### Board-level control (`SYS` v1), `CMD` extensions, and `PREFIX` expansion
+
+- **Decision:**
+  - Add `SYS` v1 (`CAP,SYS,1`) with `STOP` (unicast or silent broadcast `CAPI,*,SYS,STOP`), `SAVE`,
+    `RESET`, and `REBOOT`, plus `interlock` in `ErrorReason`.
+  - Extend `CMD` v1 compatibly with optional trailing `group` and `flags` (`A`/`D`/`T`) on `CMD,REC`
+    and optional `CMD,ARG` parameter descriptor lines for `{name}` templates.
+  - Expand `CAPS,PREFIX` to up to 16 entries of up to 16 characters with optional trailing flags
+    (`I` case-insensitive, `W` whole-word boundary).
+- **Why:** boards without `SERVO` (such as periscopes and LED panel controllers) still need
+  standard emergency stop, save, reset, and reboot verbs; pickers with 40–60 commands need
+  categories, admin/destructive flags, and typed template arguments; and bare-word commands need
+  whole-word/case-insensitive prefix matching without synthetic prefixes.
+- **Compatibility:** all additions are compatible with protocol 1 and `CMD` 1. Formatters omit
+  empty trailing fields so existing lines stay unchanged.
+
 ### How the definition is written
 
 - **The definition:** a prose spec ([model.md](model.md), [serial.md](serial.md)) and shared test

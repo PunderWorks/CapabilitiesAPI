@@ -2,13 +2,14 @@
 
 use crate::checksum::{ChecksumStatus, check_checksum};
 use crate::protocol::{
-    Capability, ErrorReason, MAX_BOARD_TYPE_LENGTH, MAX_COMMAND_LENGTH, MAX_DESCRIPTION_LENGTH,
-    MAX_FIRMWARE_LENGTH, MAX_INDEX, MAX_NAME_LENGTH, MAX_REPLY_LENGTH, ReplyKind, ServoState,
+    ArgType, Capability, ErrorReason, MAX_ARG_DEFAULT_LENGTH, MAX_ARG_DETAIL_LENGTH, MAX_BOARD_TYPE_LENGTH,
+    MAX_COMMAND_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FIRMWARE_LENGTH, MAX_INDEX, MAX_NAME_LENGTH,
+    MAX_REPLY_LENGTH, ReplyKind, ServoState,
 };
 use crate::text::{
     FieldReader, is_printable, is_valid_board_id, is_valid_capability_name, is_valid_channel, is_valid_date,
-    is_valid_flags, is_valid_group, is_valid_label, is_valid_nonce, is_valid_prefix, is_valid_text,
-    parse_decimal, parse_hex,
+    is_valid_flags, is_valid_group, is_valid_key, is_valid_label, is_valid_nonce, is_valid_prefix,
+    is_valid_text, parse_decimal, parse_hex, parse_signed_decimal,
 };
 use crate::writer::LineWriter;
 
@@ -73,7 +74,7 @@ pub struct ServoRecord<'a> {
 }
 
 /// One command, from a CMD REC line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CommandRecord<'a> {
     /// The command's index.
     pub index: u8,
@@ -81,6 +82,33 @@ pub struct CommandRecord<'a> {
     pub duration_ms: Option<u16>,
     /// The command text.
     pub command: &'a str,
+    /// Optional category path, same rules as servo `group`.
+    pub group: &'a str,
+    /// Optional uppercase flag letters (`A` admin, `D` destructive, `T` template).
+    pub flags: &'a str,
+}
+
+/// One parameter descriptor for a template command, from a `CMD,ARG` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommandArgRecord<'a> {
+    /// The owning command's index.
+    pub command_index: u8,
+    /// The argument's index within the command.
+    pub arg_index: u8,
+    /// Argument name matching `{name}` in the command template.
+    pub name: &'a str,
+    /// Argument type.
+    pub arg_type: ArgType,
+    /// Optional uppercase flag letters (`O` optional).
+    pub flags: &'a str,
+    /// Optional minimum value (for `int`).
+    pub min: Option<i32>,
+    /// Optional maximum value (for `int`).
+    pub max: Option<i32>,
+    /// Default value text.
+    pub default_value: &'a str,
+    /// `|`-separated choices for `enum`, or unit for `int`.
+    pub detail: &'a str,
 }
 
 /// What a reply line says, by kind.
@@ -108,6 +136,8 @@ pub enum ReplyBody<'a> {
     Servo(ServoRecord<'a>),
     /// `REC` of CMD.
     Command(CommandRecord<'a>),
+    /// `ARG` of CMD.
+    CommandArg(CommandArgRecord<'a>),
     /// `OK`: a write was carried out.
     Ok {
         /// The request's verb, as received.
@@ -128,7 +158,12 @@ pub enum ReplyBody<'a> {
     /// `END`: the last line of a list or discovery.
     End,
     /// `PREFIX`: one command prefix the board acts on, in discovery.
-    Prefix(&'a str),
+    Prefix {
+        /// The prefix text.
+        prefix: &'a str,
+        /// Optional uppercase flag letters (`I` case-insensitive, `W` whole-word).
+        flags: &'a str,
+    },
 }
 
 impl ReplyBody<'_> {
@@ -141,10 +176,11 @@ impl ReplyBody<'_> {
             ReplyBody::Description { .. } => ReplyKind::Description,
             ReplyBody::Capability(_) => ReplyKind::Capability,
             ReplyBody::Servo(_) | ReplyBody::Command(_) => ReplyKind::Record,
+            ReplyBody::CommandArg(_) => ReplyKind::Arg,
             ReplyBody::Ok { .. } => ReplyKind::Ok,
             ReplyBody::Error { .. } => ReplyKind::Error,
             ReplyBody::End => ReplyKind::End,
-            ReplyBody::Prefix(_) => ReplyKind::Prefix,
+            ReplyBody::Prefix { .. } => ReplyKind::Prefix,
         }
     }
 
@@ -313,10 +349,55 @@ fn read_command<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
     let index = number(fields, 0, u32::from(MAX_INDEX))?;
     let duration_ms = optional(fields, 65535).ok()?;
     let command = text(fields, 1, MAX_COMMAND_LENGTH)?;
+    let group = match fields.next() {
+        None => "",
+        Some(group) if is_valid_group(group) => group,
+        Some(_) => return None,
+    };
+    let flags = match fields.next() {
+        None => "",
+        Some(flags) if is_valid_flags(flags) => flags,
+        Some(_) => return None,
+    };
     Some(ReplyBody::Command(CommandRecord {
         index,
         duration_ms,
         command,
+        group,
+        flags,
+    }))
+}
+
+fn optional_signed(fields: &mut FieldReader) -> Result<Option<i32>, Malformed> {
+    match fields.next() {
+        None | Some("") => Ok(None),
+        Some(text) => parse_signed_decimal(text, i32::MIN, i32::MAX)
+            .ok()
+            .map(Some)
+            .ok_or(Malformed),
+    }
+}
+
+fn read_command_arg<'a>(fields: &mut FieldReader<'a>) -> Option<ReplyBody<'a>> {
+    let command_index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let arg_index = number(fields, 0, u32::from(MAX_INDEX))?;
+    let name = fields.next().filter(|name| is_valid_key(name))?;
+    let arg_type = ArgType::from_name(fields.next().filter(|t| !t.is_empty())?);
+    let flags = fields.next().filter(|flags| is_valid_flags(flags))?;
+    let min = optional_signed(fields).ok()?;
+    let max = optional_signed(fields).ok()?;
+    let default_value = text(fields, 0, MAX_ARG_DEFAULT_LENGTH)?;
+    let detail = text(fields, 0, MAX_ARG_DETAIL_LENGTH)?;
+    Some(ReplyBody::CommandArg(CommandArgRecord {
+        command_index,
+        arg_index,
+        name,
+        arg_type,
+        flags,
+        min,
+        max,
+        default_value,
+        detail,
     }))
 }
 
@@ -330,17 +411,25 @@ fn read_body<'a>(
         ReplyKind::Here if caps => read_here(fields),
         ReplyKind::Header if caps => read_header(fields),
         ReplyKind::Capability if caps => read_capability(fields),
-        ReplyKind::Prefix if caps => fields
-            .next()
-            .filter(|prefix| is_valid_prefix(prefix))
-            .map(ReplyBody::Prefix),
-        ReplyKind::Here | ReplyKind::Header | ReplyKind::Capability | ReplyKind::Prefix => None,
+        ReplyKind::Prefix if caps => {
+            let prefix = fields.next().filter(|prefix| is_valid_prefix(prefix))?;
+            let flags = match fields.next() {
+                None => "",
+                Some(flags) if is_valid_flags(flags) => flags,
+                Some(_) => return None,
+            };
+            Some(ReplyBody::Prefix { prefix, flags })
+        }
         ReplyKind::Description => read_description(fields, caps),
         ReplyKind::Record => match capability {
             Capability::Servo => read_servo(fields),
             Capability::Cmd => read_command(fields),
-            Capability::Caps => None,
+            Capability::Caps | Capability::Sys => None,
         },
+        ReplyKind::Arg if capability == Capability::Cmd => read_command_arg(fields),
+        ReplyKind::Here | ReplyKind::Header | ReplyKind::Capability | ReplyKind::Prefix | ReplyKind::Arg => {
+            None
+        }
         ReplyKind::Ok => {
             let verb = fields.next()?;
             let index = echoed_index(fields).ok()?;
@@ -503,10 +592,39 @@ fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &Repl
             write_servo(line, servo);
         }
         ReplyBody::Command(command) => {
-            needs(line, capability == Some(Capability::Cmd));
+            needs(
+                line,
+                capability == Some(Capability::Cmd)
+                    && is_valid_group(command.group)
+                    && is_valid_flags(command.flags),
+            );
             write_index(line, command.index);
             line.optional_number(command.duration_ms.map(u32::from));
             write_text(line, command.command, 1, MAX_COMMAND_LENGTH);
+            if !command.flags.is_empty() {
+                line.field(command.group);
+                line.field(command.flags);
+            } else if !command.group.is_empty() {
+                line.field(command.group);
+            }
+        }
+        ReplyBody::CommandArg(arg) => {
+            needs(
+                line,
+                capability == Some(Capability::Cmd) && is_valid_key(arg.name) && is_valid_flags(arg.flags),
+            );
+            write_index(line, arg.command_index);
+            write_index(line, arg.arg_index);
+            line.field(arg.name);
+            match arg.arg_type.name() {
+                Some(name) => line.field(name),
+                None => line.fail(),
+            }
+            line.field(arg.flags);
+            line.optional_signed_number(arg.min);
+            line.optional_signed_number(arg.max);
+            write_text(line, arg.default_value, 0, MAX_ARG_DEFAULT_LENGTH);
+            write_text(line, arg.detail, 0, MAX_ARG_DETAIL_LENGTH);
         }
         ReplyBody::Ok { verb, index } => {
             line.field(verb);
@@ -519,9 +637,12 @@ fn write_body(line: &mut LineWriter, capability: Option<Capability>, body: &Repl
             line.field(reason);
         }
         ReplyBody::End => {}
-        ReplyBody::Prefix(prefix) => {
-            needs(line, caps && is_valid_prefix(prefix));
+        ReplyBody::Prefix { prefix, flags } => {
+            needs(line, caps && is_valid_prefix(prefix) && is_valid_flags(flags));
             line.field(prefix);
+            if !flags.is_empty() {
+                line.field(flags);
+            }
         }
     }
 }
@@ -597,6 +718,8 @@ mod tests {
         index: 0,
         duration_ms: None,
         command: ":OP01",
+        group: "",
+        flags: "",
     };
 
     #[test]
@@ -727,12 +850,55 @@ mod tests {
                 },
             ),
             reply("", ReplyBody::End),
-            reply("SERVO", ReplyBody::Prefix("BD:")),
-            reply("CAPS", ReplyBody::Prefix("BD :")),
             Reply {
                 board: "boarda",
                 ..reply("CAPS", ReplyBody::End)
             },
+        ];
+        for reply in bad {
+            assert_eq!(format(&reply), None, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_invalid_prefix_and_arg() {
+        let bad = [
+            reply(
+                "SERVO",
+                ReplyBody::Prefix {
+                    prefix: "BD:",
+                    flags: "",
+                },
+            ),
+            reply(
+                "CAPS",
+                ReplyBody::Prefix {
+                    prefix: "BD :",
+                    flags: "",
+                },
+            ),
+            reply(
+                "CAPS",
+                ReplyBody::Prefix {
+                    prefix: "BD:",
+                    flags: "i",
+                },
+            ),
+            reply(
+                "CAPS",
+                ReplyBody::CommandArg(CommandArgRecord {
+                    name: "x",
+                    ..CommandArgRecord::default()
+                }),
+            ),
+            reply(
+                "CMD",
+                ReplyBody::CommandArg(CommandArgRecord {
+                    name: "x",
+                    arg_type: ArgType::Unknown,
+                    ..CommandArgRecord::default()
+                }),
+            ),
         ];
         for reply in bad {
             assert_eq!(format(&reply), None, "{reply:?}");

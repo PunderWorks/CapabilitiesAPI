@@ -77,9 +77,31 @@ class CommandHandler {
   // Fills in command `index` and its description (empty for none). The spans
   // must point to RAM that stays valid until the next call into the handler.
   virtual void commandRecord(uint8_t index, CommandRecord& record, Span& description) = 0;
+  // Optional parameter descriptors for template commands (CMD,ARG).
+  virtual uint8_t commandArgCount(uint8_t index) {
+    (void)index;
+    return 0;
+  }
+  virtual void commandArg(uint8_t index, uint8_t argIndex, CommandArgRecord& arg) {
+    (void)index;
+    (void)argIndex;
+    (void)arg;
+  }
 
  protected:
   ~CommandHandler() {}
+};
+
+// Board-level control (SYS v1): STOP, SAVE, RESET, REBOOT.
+class SystemHandler {
+ public:
+  virtual Result stopBoard() { return Result::failure(ErrorReason::kUnknown); }
+  virtual Result saveBoard() { return Result::failure(ErrorReason::kUnknown); }
+  virtual Result resetBoard() { return Result::failure(ErrorReason::kUnknown); }
+  virtual Result rebootBoard() { return Result::failure(ErrorReason::kUnknown); }
+
+ protected:
+  ~SystemHandler() {}
 };
 
 // Capabilities that are only flags (docs/model.md#capabilities).
@@ -97,7 +119,7 @@ struct BoardDescription {
   uint8_t flags;             // kOtaFlag | kCanFirmwareFlag | kWifiApFlag
   // The command prefixes the board acts on, separated by spaces, e.g.
   // "DM: : #AP", or nullptr or "" for none. Discovery reports the first
-  // kMaxPrefixes, each 1-8 printable characters with no comma.
+  // kMaxPrefixes, each 1-16 printable characters with no comma or space.
   const char* commandPrefixes;
 };
 
@@ -138,6 +160,11 @@ class Board {
 
   uint16_t configRev() const { return configRev_; }
   bool dirty() const { return dirty_; }
+  // Attaches an optional board-level SYS v1 handler.
+  void setSystemHandler(SystemHandler* system) { system_ = system; }
+  // Space-separated flags aligned with commandPrefixes ("-" means empty flags
+  // for that prefix index).
+  void setCommandPrefixFlags(const char* flags) { commandPrefixFlags_ = flags; }
   const char* boardId() const { return description_.id; }
   uint8_t capabilities() const { return capabilityMask(); }
   // Parses a request line using this board's id and supported capabilities.
@@ -152,9 +179,11 @@ class Board {
   Answer discovery(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   // The `index`th of the description's command prefixes, or an empty span.
   Span commandPrefix(uint8_t index) const;
+  Span commandPrefixFlag(uint8_t index) const;
   Answer listServos(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer listCommands(const Request& request, uint8_t lineIndex, char* out, size_t outSize) const;
   Answer servoWrite(const Request& request, char* out, size_t outSize);
+  Answer systemWrite(const Request& request, char* out, size_t outSize);
   Result moveServo(const Request& request);
   Result moveServos(const Request& request);
   uint8_t capabilityMask() const;
@@ -162,6 +191,8 @@ class Board {
   BoardDescription description_;
   ServoHandler* servos_;
   CommandHandler* commands_;
+  SystemHandler* system_;
+  const char* commandPrefixFlags_;
   uint16_t configRev_;
   bool dirty_;
   char lastNonce_[kMaxNonceLength + 1];

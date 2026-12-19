@@ -52,6 +52,10 @@ enum class NumberStatus : uint8_t { kOk, kSyntax, kRange };
 // zero (except "0" itself). kRange when it is a valid number above `max`.
 NumberStatus parseDecimal(Span text, uint32_t max, uint32_t& value);
 
+// A signed 32-bit decimal integer: optional leading '-', never '+' or '-0',
+// no leading zeros except "0". kRange when outside [min, max].
+NumberStatus parseSignedDecimal(Span text, int32_t min, int32_t max, int32_t& value);
+
 // 1 to 8 uppercase hex digits, as legacy_mask is written.
 bool parseHex(Span text, uint32_t& value);
 
@@ -77,7 +81,10 @@ bool isValidDate(Span text);
 // Servo flags: letters A-Z, each at most once.
 bool isValidFlags(Span text);
 
-// A command prefix: 1-8 printable characters, no comma or space.
+// A command prefix: 1-16 printable characters, no comma or space.
 bool isValidPrefix(Span text);
+
+// A key or argument name: 1-16 characters of A-Za-z0-9, _ and -.
+bool isValidKey(Span text);
 
 }  // namespace capabilities

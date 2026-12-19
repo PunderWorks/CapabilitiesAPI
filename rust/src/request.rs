@@ -118,6 +118,12 @@ pub enum RequestBody<'a> {
         /// The servo, or all of them.
         index: Index,
     },
+    /// `SYS,STOP`: board-level emergency stop (unicast or silent broadcast).
+    Stop,
+    /// `SYS,RESET`: restore board defaults live.
+    SysReset,
+    /// `SYS,REBOOT`: reboot the board after replying `OK`.
+    Reboot,
 }
 
 impl RequestBody<'_> {
@@ -130,11 +136,13 @@ impl RequestBody<'_> {
             RequestBody::List { .. } => Verb::List,
             RequestBody::Set { .. } => Verb::Set,
             RequestBody::Save => Verb::Save,
-            RequestBody::Reset { .. } => Verb::Reset,
+            RequestBody::Reset { .. } | RequestBody::SysReset => Verb::Reset,
             RequestBody::Move { .. } => Verb::Move,
             RequestBody::Moves { .. } => Verb::Moves,
             RequestBody::Home => Verb::Home,
             RequestBody::Relax { .. } => Verb::Relax,
+            RequestBody::Stop => Verb::Stop,
+            RequestBody::Reboot => Verb::Reboot,
         }
     }
 
@@ -361,7 +369,17 @@ fn read_servo<'a>(
         }),
         Verb::Move => read_move(fields, seen),
         Verb::Moves => read_moves(fields),
-        Verb::Who | Verb::CapsQuery => Err(ErrorReason::Unknown),
+        Verb::Who | Verb::CapsQuery | Verb::Stop | Verb::Reboot => Err(ErrorReason::Unknown),
+    }
+}
+
+fn read_sys<'a>(verb: Verb) -> Result<RequestBody<'a>, ErrorReason> {
+    match verb {
+        Verb::Stop => Ok(RequestBody::Stop),
+        Verb::Save => Ok(RequestBody::Save),
+        Verb::Reset => Ok(RequestBody::SysReset),
+        Verb::Reboot => Ok(RequestBody::Reboot),
+        _ => Err(ErrorReason::Unknown),
     }
 }
 
@@ -412,6 +430,12 @@ pub fn parse_request<'a>(line: &'a [u8], board_id: &str, capabilities: Capabilit
         };
     }
     if every_board {
+        if word == Capability::Sys.name()
+            && fields.next() == Some(Verb::Stop.name())
+            && capabilities.contains(Capability::Sys)
+        {
+            return request(Capability::Sys, RequestBody::Stop);
+        }
         return ParsedRequest::Ignore;
     }
     if word == Verb::CapsQuery.name() {
@@ -433,6 +457,7 @@ pub fn parse_request<'a>(line: &'a [u8], board_id: &str, capabilities: Capabilit
     let result = match Verb::from_name(verb_name) {
         _ if verb_name.is_empty() => Err(ErrorReason::Syntax),
         Some(verb) if capability == Capability::Servo => read_servo(verb, &mut fields, &mut error.index),
+        Some(verb) if capability == Capability::Sys => read_sys(verb),
         Some(Verb::List) => read_list(&mut fields, &mut error.index),
         _ => Err(ErrorReason::Unknown),
     };
@@ -467,6 +492,11 @@ pub fn format_request(request: &Request, buffer: &mut [u8]) -> Option<usize> {
             line.field(nonce);
             return line.finish();
         }
+        RequestBody::Stop if request.capability == Capability::Sys => {
+            line.field(Capability::Sys.name());
+            line.field(Verb::Stop.name());
+            return line.finish();
+        }
         _ if every_board => return None,
         RequestBody::CapsQuery => {
             line.field(Verb::CapsQuery.name());
@@ -476,6 +506,17 @@ pub fn format_request(request: &Request, buffer: &mut [u8]) -> Option<usize> {
     }
     if request.capability == Capability::Caps {
         return None;
+    }
+    if request.capability == Capability::Sys {
+        if !matches!(
+            body,
+            RequestBody::Stop | RequestBody::Save | RequestBody::SysReset | RequestBody::Reboot
+        ) {
+            return None;
+        }
+        line.field(request.capability.name());
+        line.field(body.verb().name());
+        return line.finish();
     }
     line.field(request.capability.name());
     line.field(body.verb().name());
@@ -531,6 +572,7 @@ mod tests {
     const ALL: CapabilitySet = CapabilitySet {
         servo: true,
         cmd: true,
+        sys: true,
     };
 
     fn format(request: &Request) -> Option<String> {
@@ -589,6 +631,7 @@ mod tests {
         let servo_only = CapabilitySet {
             servo: true,
             cmd: false,
+            sys: false,
         };
         assert!(matches!(
             parse_request(b"CAPI,BOARDA,CMD,LIST?", "BOARDA", servo_only),
@@ -639,11 +682,33 @@ mod tests {
             body: RequestBody::List { index: Some(4) },
         };
         assert!(format(&list).unwrap().starts_with("CAPI,BOARDA,CMD,LIST?,4*"));
+        let stop = Request {
+            board: "*",
+            capability: Capability::Sys,
+            body: RequestBody::Stop,
+        };
+        assert!(format(&stop).unwrap().starts_with("CAPI,*,SYS,STOP*"));
+        let reboot = Request {
+            board: "BOARDA",
+            capability: Capability::Sys,
+            body: RequestBody::Reboot,
+        };
+        assert!(format(&reboot).unwrap().starts_with("CAPI,BOARDA,SYS,REBOOT*"));
     }
 
     #[test]
     fn refuses_what_cant_be_written() {
         let bad = [
+            Request {
+                board: "*",
+                capability: Capability::Sys,
+                body: RequestBody::Reboot,
+            },
+            Request {
+                board: "BOARDA",
+                capability: Capability::Sys,
+                body: RequestBody::Home,
+            },
             Request {
                 board: "boarda",
                 capability: Capability::Caps,

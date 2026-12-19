@@ -25,6 +25,9 @@ class LineWriter {
   void number(uint32_t value);
   // A number, or an empty field when `present` is false.
   void optionalNumber(bool present, uint32_t value);
+  // A signed 32-bit decimal integer (handles INT32_MIN without overflow).
+  void signedNumber(int32_t value);
+  void optionalSignedNumber(bool present, int32_t value);
   void hex(uint32_t value);
   // Appends characters to the current field, with no comma before them.
   void append(char c);

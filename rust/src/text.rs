@@ -2,8 +2,8 @@
 //! character rules of `docs/model.md` and `docs/serial.md`.
 
 use crate::protocol::{
-    MAX_BOARD_ID_LENGTH, MAX_CAPABILITY_NAME_LENGTH, MAX_CHANNEL_LENGTH, MAX_GROUP_LENGTH, MAX_LABEL_LENGTH,
-    MAX_NONCE_LENGTH, MAX_PREFIX_LENGTH,
+    MAX_BOARD_ID_LENGTH, MAX_CAPABILITY_NAME_LENGTH, MAX_CHANNEL_LENGTH, MAX_GROUP_LENGTH, MAX_KEY_LENGTH,
+    MAX_LABEL_LENGTH, MAX_NONCE_LENGTH, MAX_PREFIX_LENGTH,
 };
 
 /// Splits a line body on commas. `"a,,b,"` has four fields: `"a"`, `""`,
@@ -72,6 +72,42 @@ pub fn parse_decimal(text: &str, max: u32) -> Result<u32, NumberError> {
         value = value * 10 + digit;
     }
     Ok(value)
+}
+
+/// A signed 32-bit decimal integer: optional leading `-` (never `+` or `-0`),
+/// no leading zeros except `"0"`, within `min..=max`.
+///
+/// # Errors
+///
+/// [`NumberError::Syntax`] when `text` isn't written that way,
+/// [`NumberError::Range`] when it is a valid number outside `min..=max`.
+pub fn parse_signed_decimal(text: &str, min: i32, max: i32) -> Result<i32, NumberError> {
+    if text.is_empty() {
+        return Err(NumberError::Syntax);
+    }
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(rest) if !rest.is_empty() && !rest.starts_with('0') => (true, rest),
+        Some(_) => return Err(NumberError::Syntax),
+        None => (false, text),
+    };
+    let mag_limit = if negative {
+        i32::MIN.unsigned_abs()
+    } else {
+        i32::MAX.unsigned_abs()
+    };
+    let mag = parse_decimal(digits, mag_limit)?;
+    let parsed = if negative {
+        match i32::try_from(mag) {
+            Ok(v) => -v,
+            Err(_) => i32::MIN,
+        }
+    } else {
+        i32::try_from(mag).map_err(|_| NumberError::Range)?
+    };
+    if !(min..=max).contains(&parsed) {
+        return Err(NumberError::Range);
+    }
+    Ok(parsed)
 }
 
 /// 1 to 8 uppercase hex digits, as `legacy_mask` is written.
@@ -172,10 +208,18 @@ pub fn is_valid_date(text: &str) -> bool {
     (1..=12).contains(&two(5)) && (1..=31).contains(&two(8))
 }
 
-/// A command prefix: 1-8 printable characters, no comma or space.
+/// A command prefix: 1-16 printable characters, no comma or space.
 #[must_use]
 pub fn is_valid_prefix(text: &str) -> bool {
     is_valid_text(text, 1, MAX_PREFIX_LENGTH) && !text.contains(' ')
+}
+
+/// A key or argument name: 1-16 characters of A-Za-z0-9, `_` and `-`.
+#[must_use]
+pub fn is_valid_key(text: &str) -> bool {
+    all_of(text, 1, MAX_KEY_LENGTH, |c| {
+        c.is_ascii_alphanumeric() || c == b'_' || c == b'-'
+    })
 }
 
 /// Servo flags: letters A-Z, each at most once.
@@ -224,6 +268,32 @@ mod tests {
         assert_eq!(parse_decimal("01", 10), Err(NumberError::Syntax));
         assert_eq!(parse_decimal("-1", 10), Err(NumberError::Syntax));
         assert_eq!(parse_decimal("1a", 10), Err(NumberError::Syntax));
+    }
+
+    #[test]
+    fn signed_decimals() {
+        assert_eq!(parse_signed_decimal("0", -10, 10), Ok(0));
+        assert_eq!(parse_signed_decimal("-10", -10, 10), Ok(-10));
+        assert_eq!(
+            parse_signed_decimal("-2147483648", i32::MIN, i32::MAX),
+            Ok(i32::MIN)
+        );
+        assert_eq!(
+            parse_signed_decimal("2147483647", i32::MIN, i32::MAX),
+            Ok(i32::MAX)
+        );
+        assert_eq!(
+            parse_signed_decimal("-2147483649", i32::MIN, i32::MAX),
+            Err(NumberError::Range)
+        );
+        assert_eq!(parse_signed_decimal("11", -10, 10), Err(NumberError::Range));
+        for bad in ["", "-", "-0", "-01", "+1", "1a"] {
+            assert_eq!(
+                parse_signed_decimal(bad, i32::MIN, i32::MAX),
+                Err(NumberError::Syntax),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
@@ -293,9 +363,13 @@ mod tests {
         assert!(!is_valid_flags("PP"));
         assert!(!is_valid_flags("p"));
         assert!(is_valid_prefix("#AP"));
-        assert!(is_valid_prefix("ABCDEFGH"));
-        for bad in ["", "ABCDEFGHI", "BD :", "BD,"] {
+        assert!(is_valid_prefix("ABCDEFGHIJKLMNOP"));
+        for bad in ["", "ABCDEFGHIJKLMNOPQ", "BD :", "BD,"] {
             assert!(!is_valid_prefix(bad), "{bad}");
         }
+        assert!(is_valid_key("height_1-a"));
+        assert!(!is_valid_key(""));
+        assert!(!is_valid_key("a b"));
+        assert!(!is_valid_key("ABCDEFGHIJKLMNOPQ"));
     }
 }

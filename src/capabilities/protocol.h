@@ -35,19 +35,23 @@ constexpr uint8_t kMaxChannelLength = 6;
 constexpr uint8_t kMaxGroupLength = 28;
 constexpr uint8_t kMaxLabelLength = 24;
 constexpr uint8_t kMaxCommandLength = 63;
-constexpr uint8_t kMaxPrefixLength = 8;
+constexpr uint8_t kMaxPrefixLength = 16;
 // The most command prefixes a board declares.
-constexpr uint8_t kMaxPrefixes = 8;
+constexpr uint8_t kMaxPrefixes = 16;
+constexpr uint8_t kMaxKeyLength = 16;
+constexpr uint8_t kMaxArgDefaultLength = 24;
+constexpr uint8_t kMaxArgDetailLength = 48;
 constexpr uint8_t kMaxIndex = 254;
 // The index of a request that names every item (`*`).
 constexpr uint8_t kAllItems = 255;
 
 // The capability field of a line. kCaps is the roll call and discovery.
-enum class Capability : uint8_t { kCaps, kServo, kCmd, kOther };
+enum class Capability : uint8_t { kCaps, kServo, kCmd, kSys, kOther };
 
 // Bits for the capabilities a board answers requests for.
 constexpr uint8_t kServoCapability = 1 << 0;
 constexpr uint8_t kCmdCapability = 1 << 1;
+constexpr uint8_t kSysCapability = 1 << 2;
 
 enum class Verb : uint8_t {
   kWho,
@@ -59,7 +63,9 @@ enum class Verb : uint8_t {
   kMove,
   kMoves,
   kHome,
-  kRelax
+  kRelax,
+  kStop,
+  kReboot
 };
 
 enum class ReplyKind : uint8_t {
@@ -72,6 +78,7 @@ enum class ReplyKind : uint8_t {
   kError,
   kEnd,
   kPrefix,
+  kArg,
 };
 
 enum class ServoField : uint8_t { kClosed, kOpen, kSpeed, kAccel, kLabel, kGroup };
@@ -80,6 +87,9 @@ enum class ServoState : uint8_t { kIdle, kMoving, kHeld, kFault, kUnknown };
 
 // Easing curve for MOVE and MOVES. kLinear is the default (0).
 enum class MoveEasing : uint8_t { kLinear, kEaseIn, kEaseOut, kEaseInOut, kBounceOut };
+
+// Parameter type for CMD,ARG. kUnknown is a type this library doesn't know.
+enum class ArgType : uint8_t { kInt, kBool, kEnum, kRgb, kStr, kUnknown };
 
 // kOther is a reason this library doesn't know, read from a newer board.
 enum class ErrorReason : uint8_t {
@@ -91,6 +101,7 @@ enum class ErrorReason : uint8_t {
   kReadonly,
   kStorage,
   kStopped,
+  kInterlock,
   kOther
 };
 
@@ -113,6 +124,9 @@ ServoState servoStateFromName(Span name);  // kUnknown when unknown
 
 const char* moveEasingName(MoveEasing easing);
 bool moveEasingFromName(Span name, MoveEasing& easing);
+
+const char* argTypeName(ArgType type);
+ArgType argTypeFromName(Span name);  // kUnknown when unknown
 
 const char* errorReasonName(ErrorReason reason);
 ErrorReason errorReasonFromName(Span name);  // kOther when unknown

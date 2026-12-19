@@ -83,6 +83,62 @@ class FakeCommands : public CommandHandler {
   }
 };
 
+class RichCommands : public CommandHandler {
+ public:
+  uint8_t commandCount() override { return 1; }
+  void commandRecord(uint8_t, CommandRecord& record, Span& description) override {
+    record.command = Span::of(":PP{height}");
+    record.group = Span::of("Motion/Lifter");
+    record.flags = Span::of("T");
+    description = Span::of("Move lifter");
+  }
+  uint8_t commandArgCount(uint8_t) override { return 2; }
+  void commandArg(uint8_t, uint8_t argIndex, CommandArgRecord& arg) override {
+    if (argIndex == 0) {
+      arg.name = Span::of("height");
+      arg.type = ArgType::kInt;
+      arg.hasMin = true;
+      arg.min = 0;
+      arg.hasMax = true;
+      arg.max = 100;
+      arg.defaultValue = Span::of("50");
+      arg.detail = Span::of("%");
+    } else {
+      arg.name = Span::of("mode");
+      arg.type = ArgType::kEnum;
+      arg.flags = Span::of("O");
+      arg.defaultValue = Span::of("norm");
+      arg.detail = Span::of("norm|fast");
+    }
+  }
+};
+
+class FakeSystem : public SystemHandler {
+ public:
+  int stops = 0;
+  int saves = 0;
+  int resets = 0;
+  int reboots = 0;
+  Result nextResult = Result::success();
+
+  Result stopBoard() override {
+    ++stops;
+    return nextResult;
+  }
+  Result saveBoard() override {
+    ++saves;
+    return nextResult;
+  }
+  Result resetBoard() override {
+    ++resets;
+    return nextResult;
+  }
+  Result rebootBoard() override {
+    ++reboots;
+    return nextResult;
+  }
+};
+
 BoardDescription description(const char* text, uint8_t flags, const char* prefixes = nullptr) {
   return BoardDescription{"BOARDA", "Board A", "ESP32-C3", "2.0.0+g3d811a2", "2026-12-01", text, flags, prefixes};
 }
@@ -159,16 +215,22 @@ void test_discovery(void) {
 }
 
 void test_command_prefixes(void) {
-  // Spaces separate them, and only the first kMaxPrefixes are reported.
-  Board board(description(nullptr, 0, "  DM: : * @ $ #AP 1 2 3 "), nullptr, nullptr, 0);
+  // Spaces separate them, and up to kMaxPrefixes (16) are reported with optional flags.
+  Board board(description(nullptr, 0,
+                          "  DM: : * @ $ #AP 1 2 3 4 5 6 7 8 9 10 11 "),
+              nullptr, nullptr, 0);
+  board.setCommandPrefixFlags("I - W");
   TEST_ASSERT_EQUAL_STRING(
       "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|"
-      "CAPI,BOARDA,CAPS,PREFIX,DM:|CAPI,BOARDA,CAPS,PREFIX,:|CAPI,BOARDA,CAPS,PREFIX,*|"
+      "CAPI,BOARDA,CAPS,PREFIX,DM:,I|CAPI,BOARDA,CAPS,PREFIX,:|CAPI,BOARDA,CAPS,PREFIX,*,W|"
       "CAPI,BOARDA,CAPS,PREFIX,@|CAPI,BOARDA,CAPS,PREFIX,$|CAPI,BOARDA,CAPS,PREFIX,#AP|"
-      "CAPI,BOARDA,CAPS,PREFIX,1|CAPI,BOARDA,CAPS,PREFIX,2|CAPI,BOARDA,CAPS,END",
+      "CAPI,BOARDA,CAPS,PREFIX,1|CAPI,BOARDA,CAPS,PREFIX,2|CAPI,BOARDA,CAPS,PREFIX,3|"
+      "CAPI,BOARDA,CAPS,PREFIX,4|CAPI,BOARDA,CAPS,PREFIX,5|CAPI,BOARDA,CAPS,PREFIX,6|"
+      "CAPI,BOARDA,CAPS,PREFIX,7|CAPI,BOARDA,CAPS,PREFIX,8|CAPI,BOARDA,CAPS,PREFIX,9|"
+      "CAPI,BOARDA,CAPS,PREFIX,10|CAPI,BOARDA,CAPS,END",
       ask(board, "CAPI,BOARDA,CAPS?"));
   // One that breaks the rules is sent as nothing; the rest still go.
-  Board bad(description(nullptr, 0, "BD: TOOLONGXX"), nullptr, nullptr, 0);
+  Board bad(description(nullptr, 0, "BD: TOOLONGXXXXXXXXXX"), nullptr, nullptr, 0);
   TEST_ASSERT_EQUAL_STRING(
       "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|"
       "CAPI,BOARDA,CAPS,PREFIX,BD:|-|CAPI,BOARDA,CAPS,END",
@@ -178,6 +240,49 @@ void test_command_prefixes(void) {
   TEST_ASSERT_EQUAL_STRING(
       "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,0,0,Board A|CAPI,BOARDA,CAPS,END",
       ask(blank, "CAPI,BOARDA,CAPS?"));
+}
+
+void test_rich_commands_and_sys(void) {
+  RichCommands rich;
+  FakeSystem sys;
+  Board board(description("", 0), nullptr, &rich, 10);
+  board.setSystemHandler(&sys);
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CAPS,HDR,1,ESP32-C3,2.0.0+g3d811a2,2026-12-01,10,0,Board A|"
+      "CAPI,BOARDA,CAPS,CAP,CMD,1,1|CAPI,BOARDA,CAPS,CAP,SYS,1|CAPI,BOARDA,CAPS,END",
+      ask(board, "CAPI,BOARDA,CAPS?"));
+  TEST_ASSERT_EQUAL_STRING(
+      "CAPI,BOARDA,CMD,REC,0,,:PP{height},Motion/Lifter,T|"
+      "CAPI,BOARDA,CMD,ARG,0,0,height,int,,0,100,50,%|"
+      "CAPI,BOARDA,CMD,ARG,0,1,mode,enum,O,,,norm,norm|fast|"
+      "CAPI,BOARDA,CMD,DESC,0,Move lifter|"
+      "CAPI,BOARDA,CMD,END",
+      ask(board, "CAPI,BOARDA,CMD,LIST?"));
+
+  // SYS verbs: broadcast STOP is silent, unicast returns OK, RESET/SAVE update dirty/config_rev.
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,*,SYS,STOP"));
+  TEST_ASSERT_EQUAL(1, sys.stops);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SYS,OK,STOP,-", ask(board, "CAPI,BOARDA,SYS,STOP"));
+  TEST_ASSERT_EQUAL(2, sys.stops);
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,BOARDA,SYS,STOP", 1));
+  TEST_ASSERT_EQUAL(2, sys.stops);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SYS,OK,RESET,-", ask(board, "CAPI,BOARDA,SYS,RESET"));
+  TEST_ASSERT_EQUAL(11, board.configRev());
+  TEST_ASSERT_TRUE(board.dirty());
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SYS,OK,SAVE,-", ask(board, "CAPI,BOARDA,SYS,SAVE"));
+  TEST_ASSERT_FALSE(board.dirty());
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SYS,OK,REBOOT,-", ask(board, "CAPI,BOARDA,SYS,REBOOT"));
+  TEST_ASSERT_EQUAL(1, sys.reboots);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SYS,ERR,LIST?,-,unknown", ask(board, "CAPI,BOARDA,SYS,LIST?"));
+  sys.nextResult = Result::failure(ErrorReason::kInterlock);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SYS,ERR,STOP,-,interlock", ask(board, "CAPI,BOARDA,SYS,STOP"));
+  // Broadcast STOP remains silent even if handler returns an error.
+  TEST_ASSERT_EQUAL_STRING("-", ask(board, "CAPI,*,SYS,STOP"));
+  // Default SystemHandler methods return unknown.
+  class EmptySystem : public SystemHandler {};
+  EmptySystem emptySys;
+  board.setSystemHandler(&emptySys);
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,SYS,ERR,REBOOT,-,unknown", ask(board, "CAPI,BOARDA,SYS,REBOOT"));
 }
 
 void test_list_servos(void) {
@@ -461,6 +566,7 @@ int main(int, char**) {
   RUN_TEST(test_roll_call);
   RUN_TEST(test_discovery);
   RUN_TEST(test_command_prefixes);
+  RUN_TEST(test_rich_commands_and_sys);
   RUN_TEST(test_list_servos);
   RUN_TEST(test_list_commands);
   RUN_TEST(test_writes);

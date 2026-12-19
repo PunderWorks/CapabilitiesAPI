@@ -120,9 +120,41 @@ bool readServo(FieldReader& fields, ServoRecord& servo) {
 }
 
 bool readCommand(FieldReader& fields, CommandRecord& command) {
-  return readNumber(fields, 0, kMaxIndex, command.index) &&
-         readOptional(fields, 65535, command.hasDuration, command.durationMs) &&
-         readText(fields, 1, kMaxCommandLength, command.command);
+  if (!(readNumber(fields, 0, kMaxIndex, command.index) &&
+        readOptional(fields, 65535, command.hasDuration, command.durationMs) &&
+        readText(fields, 1, kMaxCommandLength, command.command))) {
+    return false;
+  }
+  if (fields.next(command.group) && !isValidGroup(command.group)) return false;
+  if (fields.next(command.flags) && !isValidFlags(command.flags)) return false;
+  return true;
+}
+
+bool readOptionalSigned(FieldReader& fields, bool& present, int32_t& out) {
+  Span text;
+  present = false;
+  if (!fields.next(text) || text.empty()) return true;
+  if (parseSignedDecimal(text, static_cast<int32_t>(-2147483647L - 1L), 2147483647L, out) !=
+      NumberStatus::kOk) {
+    return false;
+  }
+  present = true;
+  return true;
+}
+
+bool readCommandArg(FieldReader& fields, CommandArgRecord& arg) {
+  Span type;
+  if (!(readNumber(fields, 0, kMaxIndex, arg.commandIndex) &&
+        readNumber(fields, 0, kMaxIndex, arg.argIndex) && fields.next(arg.name) &&
+        isValidKey(arg.name) && fields.next(type) && !type.empty())) {
+    return false;
+  }
+  arg.type = argTypeFromName(type);  // unknown reads as ArgType::kUnknown
+  return fields.next(arg.flags) && isValidFlags(arg.flags) &&
+         readOptionalSigned(fields, arg.hasMin, arg.min) &&
+         readOptionalSigned(fields, arg.hasMax, arg.max) &&
+         readText(fields, 0, kMaxArgDefaultLength, arg.defaultValue) &&
+         readText(fields, 0, kMaxArgDetailLength, arg.detail);
 }
 
 bool readBody(FieldReader& fields, Reply& reply) {
@@ -152,7 +184,11 @@ bool readBody(FieldReader& fields, Reply& reply) {
     case ReplyKind::kEnd:
       return true;
     case ReplyKind::kPrefix:
-      return caps && fields.next(reply.text) && isValidPrefix(reply.text);
+      if (!(caps && fields.next(reply.text) && isValidPrefix(reply.text))) return false;
+      if (fields.next(reply.flags) && !isValidFlags(reply.flags)) return false;
+      return true;
+    case ReplyKind::kArg:
+      return reply.capability == Capability::kCmd && readCommandArg(fields, reply.arg);
   }
   return false;
 }
@@ -241,14 +277,41 @@ void writeBody(LineWriter& line, const Reply& reply) {
         writeServo(line, reply.servo);
       } else if (reply.capability == Capability::kCmd) {
         const CommandRecord& command = reply.command;
-        if (command.index > kMaxIndex) line.fail();
+        if (command.index > kMaxIndex || !isValidGroup(command.group) ||
+            !isValidFlags(command.flags)) {
+          line.fail();
+        }
         line.number(command.index);
         line.optionalNumber(command.hasDuration, command.durationMs);
         writeText(line, command.command, 1, kMaxCommandLength);
+        if (!command.flags.empty()) {
+          line.field(command.group);
+          line.field(command.flags);
+        } else if (!command.group.empty()) {
+          line.field(command.group);
+        }
       } else {
         line.fail();
       }
       return;
+    case ReplyKind::kArg: {
+      const CommandArgRecord& arg = reply.arg;
+      if (reply.capability != Capability::kCmd || arg.commandIndex > kMaxIndex ||
+          arg.argIndex > kMaxIndex || !isValidKey(arg.name) || arg.type == ArgType::kUnknown ||
+          !isValidFlags(arg.flags)) {
+        line.fail();
+      }
+      line.number(arg.commandIndex);
+      line.number(arg.argIndex);
+      line.field(arg.name);
+      line.field(argTypeName(arg.type));
+      line.field(arg.flags);
+      line.optionalSignedNumber(arg.hasMin, arg.min);
+      line.optionalSignedNumber(arg.hasMax, arg.max);
+      writeText(line, arg.defaultValue, 0, kMaxArgDefaultLength);
+      writeText(line, arg.detail, 0, kMaxArgDetailLength);
+      return;
+    }
     case ReplyKind::kOk:
     case ReplyKind::kError:
       line.field(reply.verb);
@@ -263,8 +326,9 @@ void writeBody(LineWriter& line, const Reply& reply) {
     case ReplyKind::kEnd:
       return;
     case ReplyKind::kPrefix:
-      if (!caps || !isValidPrefix(reply.text)) line.fail();
+      if (!caps || !isValidPrefix(reply.text) || !isValidFlags(reply.flags)) line.fail();
       line.field(reply.text);
+      if (!reply.flags.empty()) line.field(reply.flags);
       return;
   }
   line.fail();

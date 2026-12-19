@@ -16,8 +16,8 @@
 //! - [`BoardLink::path_lost`] clears the active path and drops any pending
 //!   `HERE` or in-flight reply on that path.
 
-use crate::board::{Board, CommandHandler, ServoHandler};
-use crate::protocol::{MAX_HERE_LENGTH, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH, Verb};
+use crate::board::{Board, CommandHandler, ServoHandler, SystemHandler};
+use crate::protocol::{Capability, MAX_HERE_LENGTH, MAX_REPLY_LENGTH, MAX_REQUEST_LENGTH, Verb};
 use crate::request::ParsedRequest;
 
 /// Sentinel indicating no active path has been selected yet.
@@ -102,20 +102,25 @@ impl BoardLink {
     /// paths.
     #[must_use]
     pub fn accepts(&self, parsed: &ParsedRequest<'_>, sink: &impl BoardLinkSink, origin: u8) -> bool {
-        let is_who = match parsed {
-            ParsedRequest::Request(request) => request.body.verb() == Verb::Who,
+        let always = match parsed {
+            ParsedRequest::Request(request) => {
+                request.body.verb() == Verb::Who
+                    || (request.board == "*"
+                        && request.capability == Capability::Sys
+                        && request.body.verb() == Verb::Stop)
+            }
             ParsedRequest::Error(error) => error.verb_name == Verb::Who.name(),
             ParsedRequest::Ignore => false,
         };
-        is_who || self.active_path == NO_PATH || self.active_path == sink.path_of(origin)
+        always || self.active_path == NO_PATH || self.active_path == sink.path_of(origin)
     }
 
     /// Handles `line` if it starts with `CAPI,`. Returns `true` when the line
     /// was a CAPI frame (even if ignored or addressed to another board) so
     /// callers skip normal command dispatch.
-    pub fn handle<S: ServoHandler, C: CommandHandler>(
+    pub fn handle<S: ServoHandler, C: CommandHandler, Y: SystemHandler>(
         &mut self,
-        board: &mut Board<'_, S, C>,
+        board: &mut Board<'_, S, C, Y>,
         sink: &mut impl BoardLinkSink,
         line: &[u8],
         origin: u8,
@@ -160,9 +165,9 @@ impl BoardLink {
     }
 
     /// Flushes any due roll-call `HERE` reply or paced multi-line reply lines.
-    pub fn poll<S: ServoHandler, C: CommandHandler>(
+    pub fn poll<S: ServoHandler, C: CommandHandler, Y: SystemHandler>(
         &mut self,
-        board: &mut Board<'_, S, C>,
+        board: &mut Board<'_, S, C, Y>,
         sink: &mut impl BoardLinkSink,
     ) {
         if self.here_length != 0
@@ -255,6 +260,8 @@ mod tests {
                     index,
                     duration_ms: None,
                     command: cmds[usize::from(index)],
+                    group: "",
+                    flags: "",
                 },
                 "",
             )

@@ -182,9 +182,16 @@ bool supports(Capability capability, uint8_t capabilities) {
       return (capabilities & kServoCapability) != 0;
     case Capability::kCmd:
       return (capabilities & kCmdCapability) != 0;
+    case Capability::kSys:
+      return (capabilities & kSysCapability) != 0;
     default:
       return false;
   }
+}
+
+bool isSysVerb(Verb verb) {
+  return verb == Verb::kStop || verb == Verb::kSave || verb == Verb::kReset ||
+         verb == Verb::kReboot;
 }
 
 }  // namespace
@@ -220,7 +227,18 @@ RequestStatus parseRequest(const char* line, size_t size, const char* boardId,
     }
     return RequestStatus::kOk;
   }
-  if (everyBoard) return RequestStatus::kIgnore;
+  if (everyBoard) {
+    Span verb = Span();
+    if (word.equals(capabilityName(Capability::kSys)) && fields.next(verb) &&
+        verb.equals(verbName(Verb::kStop)) && supports(Capability::kSys, capabilities)) {
+      request.capabilityName = word;
+      request.capability = Capability::kSys;
+      request.verbName = verb;
+      request.verb = Verb::kStop;
+      return RequestStatus::kOk;
+    }
+    return RequestStatus::kIgnore;
+  }
   if (word.equals(verbName(Verb::kCapsQuery))) {
     request.verb = Verb::kCapsQuery;
     return RequestStatus::kOk;
@@ -237,6 +255,9 @@ RequestStatus parseRequest(const char* line, size_t size, const char* boardId,
   if (!verbFromName(verb, request.verb)) return fail(request, ErrorReason::kUnknown);
 
   if (request.capability == Capability::kServo) return readServo(fields, request);
+  if (request.capability == Capability::kSys) {
+    return isSysVerb(request.verb) ? RequestStatus::kOk : fail(request, ErrorReason::kUnknown);
+  }
   if (request.verb == Verb::kList) return readList(fields, request);
   return fail(request, ErrorReason::kUnknown);
 }
@@ -253,9 +274,17 @@ size_t formatRequest(const Request& request, char* buffer, size_t bufferSize) {
     line.field(request.nonce);
     return line.finish();
   }
-  if (everyBoard) return 0;
+  bool broadcastStop = request.capability == Capability::kSys && request.verb == Verb::kStop;
+  if (everyBoard && !broadcastStop) return 0;
   if (request.verb == Verb::kCapsQuery) {
     line.field(verbName(Verb::kCapsQuery));
+    return line.finish();
+  }
+
+  if (request.capability == Capability::kSys) {
+    if (!isSysVerb(request.verb) || request.hasIndex) return 0;
+    line.field(capabilityName(request.capability));
+    line.field(verbName(request.verb));
     return line.finish();
   }
 

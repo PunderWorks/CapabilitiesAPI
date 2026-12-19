@@ -66,6 +66,31 @@ void LineWriter::optionalNumber(bool present, uint32_t value) {
   }
 }
 
+void LineWriter::signedNumber(int32_t value) {
+  if (value >= 0) {
+    number(static_cast<uint32_t>(value));
+    return;
+  }
+  uint32_t mag = static_cast<uint32_t>(0) - static_cast<uint32_t>(value);
+  char digits[10];
+  size_t count = 0;
+  do {
+    digits[count++] = static_cast<char>('0' + mag % 10);
+    mag /= 10;
+  } while (mag != 0);
+  append(',');
+  append('-');
+  while (count > 0) append(digits[--count]);
+}
+
+void LineWriter::optionalSignedNumber(bool present, int32_t value) {
+  if (present) {
+    signedNumber(value);
+  } else {
+    append(',');
+  }
+}
+
 void LineWriter::hex(uint32_t value) {
   static const char kHexDigits[] = "0123456789ABCDEF";
   char digits[8];

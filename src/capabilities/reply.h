@@ -43,6 +43,23 @@ struct CommandRecord {
   bool hasDuration;
   uint16_t durationMs;
   Span command;
+  Span group;  // optional category path, same rules as servo group
+  Span flags;  // optional uppercase letters (A admin, D destructive, T template)
+};
+
+// One parameter descriptor for a template command, from a CMD,ARG line.
+struct CommandArgRecord {
+  uint8_t commandIndex;
+  uint8_t argIndex;
+  Span name;
+  ArgType type;
+  Span flags;  // optional uppercase letters (O optional)
+  bool hasMin;
+  int32_t min;
+  bool hasMax;
+  int32_t max;
+  Span defaultValue;
+  Span detail;  // '|'-separated choices for enum, unit for int
 };
 
 // One capability a board supports, from a CAP line.
@@ -71,10 +88,12 @@ struct Reply {
 
   bool hasIndex;  // DESC of an item; OK and ERR for a request that named one
   uint8_t index;
-  Span text;  // DESC; PREFIX: the prefix
+  Span text;   // DESC; PREFIX: the prefix
+  Span flags;  // PREFIX: optional flags (I case-insensitive, W whole-word)
 
   ServoRecord servo;      // REC of SERVO
   CommandRecord command;  // REC of CMD
+  CommandArgRecord arg;   // ARG of CMD
 
   Span verb;           // OK, ERR: the request's verb, as it was received
   ErrorReason reason;  // ERR

@@ -28,7 +28,20 @@ uint16_t highEnd(const ServoRecord& servo) {
 
 bool isWrite(Verb verb) {
   return verb == Verb::kSet || verb == Verb::kSave || verb == Verb::kReset ||
-         verb == Verb::kMove || verb == Verb::kMoves || verb == Verb::kHome || verb == Verb::kRelax;
+         verb == Verb::kMove || verb == Verb::kMoves || verb == Verb::kHome ||
+         verb == Verb::kRelax || verb == Verb::kStop || verb == Verb::kReboot;
+}
+
+Span tokenAt(const char* text, uint8_t index) {
+  if (!text) return Span();
+  for (;;) {
+    while (*text == ' ') ++text;
+    if (*text == '\0') return Span();
+    const char* end = text;
+    while (*end != '\0' && *end != ' ') ++end;
+    if (index-- == 0) return Span::of(text, static_cast<size_t>(end - text));
+    text = end;
+  }
 }
 
 }  // namespace
@@ -70,6 +83,8 @@ Board::Board(const BoardDescription& description, ServoHandler* servos, CommandH
     : description_(description),
       servos_(servos),
       commands_(commands),
+      system_(nullptr),
+      commandPrefixFlags_(nullptr),
       configRev_(configRev),
       dirty_(false) {
   lastNonce_[0] = '\0';
@@ -81,7 +96,9 @@ void Board::settingsChanged() {
 }
 
 uint8_t Board::capabilityMask() const {
-  return static_cast<uint8_t>((servos_ ? kServoCapability : 0) | (commands_ ? kCmdCapability : 0));
+  return static_cast<uint8_t>((servos_ ? kServoCapability : 0) |
+                              (commands_ ? kCmdCapability : 0) |
+                              (system_ ? kSysCapability : 0));
 }
 
 BoardInfo Board::info() const {
@@ -147,6 +164,7 @@ Answer Board::answer(const char* line, size_t size, uint8_t lineIndex, char* out
   // A write has a one-line reply, and is carried out only at line 0, so a
   // later page never runs it again.
   if (!isWrite(request.verb) || lineIndex != 0) return nothing();
+  if (request.capability == Capability::kSys) return systemWrite(request, out, outSize);
   return servoWrite(request, out, outSize);
 }
 
@@ -207,6 +225,12 @@ Answer Board::discovery(const Request& request, uint8_t lineIndex, char* out, si
     cap.entry.count = commands_->commandCount();
     return write(cap, true, out, outSize);
   }
+  if (system_ && lineIndex == line++) {
+    cap.entry.name = Span::of(capabilityName(Capability::kSys));
+    cap.entry.hasCount = false;
+    cap.entry.count = 0;
+    return write(cap, true, out, outSize);
+  }
   for (const FlagCapability& flag : kFlagCapabilities) {
     if ((description_.flags & flag.flag) && lineIndex == line++) {
       cap.entry.name = Span::of(flag.name);
@@ -219,6 +243,7 @@ Answer Board::discovery(const Request& request, uint8_t lineIndex, char* out, si
     if (lineIndex == line++) {
       Reply reply = baseReply(request, ReplyKind::kPrefix);
       reply.text = prefix;
+      reply.flags = commandPrefixFlag(i);
       return write(reply, true, out, outSize);
     }
   }
@@ -226,17 +251,11 @@ Answer Board::discovery(const Request& request, uint8_t lineIndex, char* out, si
   return nothing();
 }
 
-Span Board::commandPrefix(uint8_t index) const {
-  const char* text = description_.commandPrefixes;
-  if (!text) return Span();
-  for (;;) {
-    while (*text == ' ') ++text;
-    if (*text == '\0') return Span();
-    const char* end = text;
-    while (*end != '\0' && *end != ' ') ++end;
-    if (index-- == 0) return Span::of(text, static_cast<size_t>(end - text));
-    text = end;
-  }
+Span Board::commandPrefix(uint8_t index) const { return tokenAt(description_.commandPrefixes, index); }
+
+Span Board::commandPrefixFlag(uint8_t index) const {
+  Span flags = tokenAt(commandPrefixFlags_, index);
+  return flags.equals("-") ? Span() : flags;
 }
 
 // A REC line per servo (or for servo n), then END.
@@ -276,7 +295,7 @@ Answer Board::listCommands(const Request& request, uint8_t lineIndex, char* out,
     last = static_cast<uint8_t>(first + 1);
   }
   // Walks the commands to find which one line `lineIndex` belongs to, since a
-  // command takes one line or two.
+  // command takes REC + 0..args ARG + optional DESC lines.
   uint16_t line = 0;
   for (uint8_t index = first; index < last; ++index) {
     Reply reply = baseReply(request, ReplyKind::kRecord);
@@ -284,6 +303,16 @@ Answer Board::listCommands(const Request& request, uint8_t lineIndex, char* out,
     commands_->commandRecord(index, reply.command, description);
     reply.command.index = index;
     if (lineIndex == line++) return write(reply, true, out, outSize);
+    uint8_t argCount = commands_->commandArgCount(index);
+    if (lineIndex >= line && lineIndex < static_cast<uint16_t>(line + argCount)) {
+      Reply argReply = baseReply(request, ReplyKind::kArg);
+      argReply.arg = CommandArgRecord();
+      commands_->commandArg(index, static_cast<uint8_t>(lineIndex - line), argReply.arg);
+      argReply.arg.commandIndex = index;
+      argReply.arg.argIndex = static_cast<uint8_t>(lineIndex - line);
+      return write(argReply, true, out, outSize);
+    }
+    line = static_cast<uint16_t>(line + argCount);
     if (!description.empty() && lineIndex == line++) {
       Reply desc = baseReply(request, ReplyKind::kDescription);
       desc.hasIndex = true;
@@ -294,6 +323,34 @@ Answer Board::listCommands(const Request& request, uint8_t lineIndex, char* out,
   }
   if (lineIndex == line) return write(baseReply(request, ReplyKind::kEnd), false, out, outSize);
   return nothing();
+}
+
+Answer Board::systemWrite(const Request& request, char* out, size_t outSize) {
+  Result result = Result::failure(ErrorReason::kUnknown);
+  switch (request.verb) {
+    case Verb::kStop:
+      result = system_->stopBoard();
+      if (request.board.equals("*")) return nothing();  // silent broadcast
+      break;
+    case Verb::kSave:
+      result = system_->saveBoard();
+      if (result.ok) settingsSaved();
+      break;
+    case Verb::kReset:
+      result = system_->resetBoard();
+      if (result.ok) settingsChanged();
+      break;
+    case Verb::kReboot:
+      result = system_->rebootBoard();
+      break;
+    default:
+      break;
+  }
+  if (!result.ok) return error(request, result.reason, out, outSize);
+
+  Reply reply = baseReply(request, ReplyKind::kOk);
+  reply.verb = request.verbName;
+  return write(reply, false, out, outSize);
 }
 
 Answer Board::servoWrite(const Request& request, char* out, size_t outSize) {

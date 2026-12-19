@@ -134,11 +134,32 @@ void test_validators(void) {
   TEST_ASSERT_FALSE(isValidFlags(S("m")));
   TEST_ASSERT_TRUE(isValidPrefix(S("#AP")));
   TEST_ASSERT_TRUE(isValidPrefix(S("*")));
-  TEST_ASSERT_TRUE(isValidPrefix(S("ABCDEFGH")));
-  TEST_ASSERT_FALSE(isValidPrefix(S("ABCDEFGHI")));
+  TEST_ASSERT_TRUE(isValidPrefix(S("ABCDEFGHIJKLMNOP")));
+  TEST_ASSERT_FALSE(isValidPrefix(S("ABCDEFGHIJKLMNOPQ")));
   TEST_ASSERT_FALSE(isValidPrefix(S("")));
   TEST_ASSERT_FALSE(isValidPrefix(S("BD :")));
   TEST_ASSERT_FALSE(isValidPrefix(S("BD,")));
+  TEST_ASSERT_TRUE(isValidKey(S("height_1-a")));
+  TEST_ASSERT_FALSE(isValidKey(S("")));
+  TEST_ASSERT_FALSE(isValidKey(S("bad key")));
+  TEST_ASSERT_FALSE(isValidKey(S("ABCDEFGHIJKLMNOPQ")));
+
+  int32_t signedVal = 0;
+  TEST_ASSERT_EQUAL(NumberStatus::kOk, parseSignedDecimal(S("0"), -10, 10, signedVal));
+  TEST_ASSERT_EQUAL(0, signedVal);
+  TEST_ASSERT_EQUAL(NumberStatus::kOk,
+                    parseSignedDecimal(S("-2147483648"), static_cast<int32_t>(-2147483647L - 1L),
+                                       2147483647L, signedVal));
+  TEST_ASSERT_EQUAL_INT32(static_cast<int32_t>(-2147483647L - 1L), signedVal);
+  TEST_ASSERT_EQUAL(NumberStatus::kOk, parseSignedDecimal(S("2147483647"), -10, 2147483647L, signedVal));
+  TEST_ASSERT_EQUAL_INT32(2147483647L, signedVal);
+  TEST_ASSERT_EQUAL(NumberStatus::kRange, parseSignedDecimal(S("-11"), -10, 10, signedVal));
+  TEST_ASSERT_EQUAL(NumberStatus::kRange, parseSignedDecimal(S("11"), -10, 10, signedVal));
+  TEST_ASSERT_EQUAL(NumberStatus::kSyntax, parseSignedDecimal(S(""), -10, 10, signedVal));
+  TEST_ASSERT_EQUAL(NumberStatus::kSyntax, parseSignedDecimal(S("-"), -10, 10, signedVal));
+  TEST_ASSERT_EQUAL(NumberStatus::kSyntax, parseSignedDecimal(S("-0"), -10, 10, signedVal));
+  TEST_ASSERT_EQUAL(NumberStatus::kSyntax, parseSignedDecimal(S("-01"), -10, 10, signedVal));
+  TEST_ASSERT_EQUAL(NumberStatus::kSyntax, parseSignedDecimal(S("+1"), -10, 10, signedVal));
 }
 
 void test_names(void) {
@@ -166,6 +187,17 @@ void test_names(void) {
   TEST_ASSERT_EQUAL(ErrorReason::kOther, errorReasonFromName(S("busy")));
   TEST_ASSERT_EQUAL(ErrorReason::kStorage, errorReasonFromName(S("storage")));
   TEST_ASSERT_EQUAL(ErrorReason::kStopped, errorReasonFromName(S("stopped")));
+  TEST_ASSERT_EQUAL(ErrorReason::kInterlock, errorReasonFromName(S("interlock")));
+  TEST_ASSERT_EQUAL_STRING("SYS", capabilityName(Capability::kSys));
+  TEST_ASSERT_EQUAL(Capability::kSys, capabilityFromName(S("SYS")));
+  TEST_ASSERT_EQUAL_STRING("STOP", verbName(Verb::kStop));
+  TEST_ASSERT_EQUAL_STRING("REBOOT", verbName(Verb::kReboot));
+  TEST_ASSERT_EQUAL_STRING("ARG", replyKindName(ReplyKind::kArg));
+  TEST_ASSERT_EQUAL_STRING("int", argTypeName(ArgType::kInt));
+  TEST_ASSERT_EQUAL_STRING("rgb", argTypeName(ArgType::kRgb));
+  TEST_ASSERT_EQUAL_STRING("", argTypeName(ArgType::kUnknown));
+  TEST_ASSERT_EQUAL(ArgType::kEnum, argTypeFromName(S("enum")));
+  TEST_ASSERT_EQUAL(ArgType::kUnknown, argTypeFromName(S("custom")));
 }
 
 void test_checksum(void) {
@@ -197,10 +229,13 @@ void test_line_writer(void) {
   line.hex(0xABCDEF01);
   line.number(0);
   line.optionalNumber(false, 7);
+  line.signedNumber(static_cast<int32_t>(-2147483647L - 1L));
+  line.optionalSignedNumber(false, 0);
+  line.optionalSignedNumber(true, 42);
   line.freeText(Span::of("a, b * c"));
   size_t length = line.finish();
   TEST_ASSERT_EQUAL(strlen(buffer), length);
-  TEST_ASSERT_EQUAL_STRING_LEN("CAPI,B,0,ABCDEF01,0,,a, b * c*", buffer, length - 2);
+  TEST_ASSERT_EQUAL_STRING_LEN("CAPI,B,0,ABCDEF01,0,,-2147483648,,42,a, b * c*", buffer, length - 2);
 
   // A comma inside a field, or `*` inside a request's text field.
   LineWriter comma(buffer, sizeof(buffer), kMaxReplyLength, false);

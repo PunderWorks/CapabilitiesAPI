@@ -17,7 +17,7 @@ using namespace capabilities;
 namespace {
 
 const char kBoardId[] = "BOARDA";
-const uint8_t kCapabilities = kServoCapability | kCmdCapability;
+const uint8_t kCapabilities = kServoCapability | kCmdCapability | kSysCapability;
 
 // Builds the canonical `key=value;...` form vector_header.py writes.
 class Items {
@@ -35,6 +35,13 @@ class Items {
   void nullable(const char* key, bool present, unsigned long value) {
     if (present) {
       number(key, value);
+    } else {
+      raw(key, "null");
+    }
+  }
+  void signedNullable(const char* key, bool present, long value) {
+    if (present) {
+      snprintf(items_[count_++], sizeof(items_[0]), "%s=%ld", key, value);
     } else {
       raw(key, "null");
     }
@@ -168,8 +175,23 @@ void renderReply(const Reply& r, Items& items) {
         items.number("n", c.index);
         items.nullable("duration_ms", c.hasDuration, c.durationMs);
         items.text("command", c.command);
+        if (!c.group.empty() || !c.flags.empty()) items.text("group", c.group);
+        if (!c.flags.empty()) items.text("flags", c.flags);
       }
       break;
+    case ReplyKind::kArg: {
+      const CommandArgRecord& a = r.arg;
+      items.number("n", a.commandIndex);
+      items.number("a", a.argIndex);
+      items.text("name", a.name);
+      items.raw("type", a.type == ArgType::kUnknown ? "unknown" : argTypeName(a.type));
+      items.text("flags", a.flags);
+      items.signedNullable("min", a.hasMin, a.min);
+      items.signedNullable("max", a.hasMax, a.max);
+      items.text("default", a.defaultValue);
+      items.text("detail", a.detail);
+      break;
+    }
     case ReplyKind::kOk:
     case ReplyKind::kError:
       items.text("verb", r.verb);
@@ -180,6 +202,7 @@ void renderReply(const Reply& r, Items& items) {
       break;
     case ReplyKind::kPrefix:
       items.text("prefix", r.text);
+      if (!r.flags.empty()) items.text("flags", r.flags);
       break;
   }
 }
@@ -269,11 +292,13 @@ void test_replies(void) {
       Items items;
       renderReply(reply, items);
       TEST_ASSERT_EQUAL_STRING_MESSAGE(c.expected, items.render(), where);
-      // A state this library doesn't know can't be written back.
+      // A state or arg type this library doesn't know can't be written back.
       bool unknownState = reply.kind == ReplyKind::kRecord &&
                           reply.capability == Capability::kServo &&
                           reply.servo.state == ServoState::kUnknown;
-      if (!unknownState) {
+      bool unknownArgType = reply.kind == ReplyKind::kArg &&
+                            reply.arg.type == ArgType::kUnknown;
+      if (!unknownState && !unknownArgType) {
         char formatted[kReplyBufferSize];
         TEST_ASSERT_NOT_EQUAL_MESSAGE(0, formatReply(reply, formatted, sizeof(formatted)), where);
         // Formatting then parsing again reads the same.
