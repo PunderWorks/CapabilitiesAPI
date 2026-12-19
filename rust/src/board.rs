@@ -356,12 +356,18 @@ impl<'d, S: ServoHandler, C: CommandHandler> Board<'d, S, C> {
         }
     }
 
+    /// Parses a request line using this board's id and supported capabilities.
+    #[must_use]
+    pub fn parse<'a>(&self, line: &'a [u8]) -> ParsedRequest<'a> {
+        parse_request(line, self.description.id, self.capabilities())
+    }
+
     /// Answers one request line, without its terminator, writing reply line
     /// `line_index` into `out` ([`MAX_REPLY_LENGTH`](crate::MAX_REPLY_LENGTH)
     /// bytes is always enough). Line 0 carries out the request; a write is
     /// carried out only then. Ask for 1, 2 and on while `more` is true.
     pub fn answer(&mut self, line: &[u8], line_index: u8, out: &mut [u8]) -> Answer {
-        let request = match parse_request(line, self.description.id, self.capabilities()) {
+        let request = match self.parse(line) {
             ParsedRequest::Error(error) if line_index == 0 => {
                 let body = ReplyBody::Error {
                     verb: error.verb_name,

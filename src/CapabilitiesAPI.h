@@ -5,6 +5,7 @@
 // CAN through PunderCAN: include capabilities/pundercan/exchange.h as well.
 
 #include "capabilities/board.h"
+#include "capabilities/board_link.h"
 #include "capabilities/can_client_port.h"
 #include "capabilities/checksum.h"
 #include "capabilities/client.h"
