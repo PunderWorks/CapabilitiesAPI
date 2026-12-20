@@ -114,6 +114,14 @@ class CapiClient {
   int remember(const char* id, const char* name, const char* firmware, const char* firmwareDate,
                bool hasConfigRev, uint16_t configRev);
 
+  // Restores a remembered board's last-known port (e.g. from persistent cache)
+  // so send() and ping() can target that port immediately without a boot roll
+  // call. Leaves status, busy, pinging, and seenInRollCall unchanged (so
+  // kUnknown stays kUnknown and kReporting stays kReporting), does not invoke
+  // listener_.boardSeen(), and emits no wire traffic. Returns false if
+  // index >= count_, port >= portCount_, or the board is marked kDuplicate.
+  bool restorePort(uint8_t index, uint8_t port);
+
   // Starts a roll call on every port: kRounds rounds of kRoundMs. Clears
   // duplicate marks, so an id the user fixed is found again.
   void startRollCall(uint32_t nowMs);

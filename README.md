@@ -10,7 +10,7 @@ of its own.
 
 ## Status
 
-**v0.5.0: the C++ library (both sides, on serial, CAN, and WCB ESP-NOW mesh) and the Rust `no_std`
+**v0.5.1: the C++ library (both sides, on serial, CAN, and WCB ESP-NOW mesh) and the Rust `no_std`
 crate (line codec and board side). Adds portable `BoardLink` + WCB adapter, `SYS` v1 (with silent
 broadcast `STOP`), `CMD` v1 templates/groups/flags, expanded `PREFIX` (16×16 + `I`/`W` flags),
 `LIGHT` v1, `AXIS` v1, `TELEM` v1, `PARAM` v1, and `WIFIAP` v2 status/ON/OFF control.**
@@ -42,7 +42,7 @@ Add it to an environment with a pinned tag:
 
 ```ini
 lib_deps =
-	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.5.0
+	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.5.1
 ```
 
 ### Arduino IDE
@@ -100,7 +100,7 @@ both libraries:
 
 ```ini
 lib_deps =
-	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.5.0
+	https://github.com/PunderWorks/CapabilitiesAPI.git#v0.5.1
 	https://github.com/PunderWorks/PunderCAN.git#v0.4.0
 ```
 
@@ -113,7 +113,7 @@ dependency with a pinned tag:
 
 ```toml
 [dependencies]
-capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "v0.5.0" }
+capabilities = { git = "https://github.com/PunderWorks/CapabilitiesAPI", tag = "v0.5.1" }
 ```
 
 | Item | For |

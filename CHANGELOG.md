@@ -7,6 +7,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-19
+
+### Added
+- `CapiClient::restorePort(index, port)` so clients persisting discovered boards across reboots can restore a board's last-known port for immediate targeted `send()` and `ping()` without `WHO?` traffic, synthetic `HERE` replies, or spurious `boardSeen()` callbacks.
+
+### Fixed
+- `CapiClient::receive()` now transitions a board's status from `kNotReporting` or `kUnknown` back to `kReporting` when a non-`HERE` request completes (`END`, `OK`, or `ERR`).
+
 ## [0.5.0] - 2026-12-19
 
 ### Added
@@ -59,7 +67,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Heap-free C++11 core library: line codec (`parseRequest`, `formatReply`, `formatRequest`, `parseReply`, `LineWriter`, CRC-8 checksum), `Board` responder, `CapiClient`, and Arduino serial adapters (#6–#8).
 - PunderCAN `punderworks.capi.Exchange` (service 243) server and client adapters (`capabilities/pundercan/exchange.h`) and examples (#9–#10).
 
-[Unreleased]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.2.0...v0.3.0

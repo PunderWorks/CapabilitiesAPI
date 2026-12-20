@@ -78,6 +78,15 @@ int CapiClient::remember(const char* id, const char* name, const char* firmware,
   return index;
 }
 
+bool CapiClient::restorePort(uint8_t index, uint8_t port) {
+  if (index >= count_ || port >= portCount_) return false;
+  KnownBoard& board = boards_[index];
+  if (board.status == BoardStatus::kDuplicate) return false;
+  board.port = port;
+  board.portKnown = true;
+  return true;
+}
+
 // The next nonce: 1-4 characters of A-Z0-9, different from the one before.
 void CapiClient::nextNonce(char* out) {
   static const char kDigits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -183,6 +192,9 @@ void CapiClient::receive(uint8_t port, const char* line, size_t size, uint32_t n
   listener_.replyLine(static_cast<uint8_t>(index), reply);
   if (isLastLine(reply.kind)) {
     board.busy = false;
+    if (board.status == BoardStatus::kNotReporting || board.status == BoardStatus::kUnknown) {
+      board.status = BoardStatus::kReporting;
+    }
     listener_.requestDone(static_cast<uint8_t>(index), RequestOutcome::kComplete);
   }
 }

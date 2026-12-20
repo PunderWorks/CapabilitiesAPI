@@ -430,6 +430,75 @@ void test_client_wifi_ap(void) {
   TEST_ASSERT_EQUAL_STRING("line 0 ERR|done 0 complete", events.take());
 }
 
+void test_restore_port(void) {
+  FakeLink link;
+  FakeListener events;
+  StaticCapiClient<2> client(3, link, events, 7);
+
+  TEST_ASSERT_EQUAL(0, client.remember("BOARDA", "Board A", "2.0.0", "2026-12-01", true, 5));
+  TEST_ASSERT_FALSE(client.board(0).portKnown);
+  TEST_ASSERT_EQUAL(BoardStatus::kUnknown, client.board(0).status);
+
+  // Rejects out-of-range index and port.
+  TEST_ASSERT_FALSE(client.restorePort(1, 0));
+  TEST_ASSERT_FALSE(client.restorePort(0, 3));
+  TEST_ASSERT_FALSE(client.board(0).portKnown);
+
+  // Restoring a valid port sets portKnown/port without wire traffic or callbacks.
+  TEST_ASSERT_TRUE(client.restorePort(0, 2));
+  TEST_ASSERT_TRUE(client.board(0).portKnown);
+  TEST_ASSERT_EQUAL(2, client.board(0).port);
+  TEST_ASSERT_EQUAL(BoardStatus::kUnknown, client.board(0).status);
+  TEST_ASSERT_FALSE(client.board(0).busy);
+  TEST_ASSERT_FALSE(client.board(0).pinging);
+  TEST_ASSERT_FALSE(client.board(0).seenInRollCall);
+  TEST_ASSERT_EQUAL(0, link.count);
+  TEST_ASSERT_EQUAL_STRING("", events.take());
+
+  // Subsequent send() targets only the restored port; completion promotes kUnknown -> kReporting
+  // without firing boardSeen().
+  Request caps = Request();
+  caps.verb = Verb::kCapsQuery;
+  TEST_ASSERT_TRUE(client.send(0, caps, 100));
+  uint8_t port = 0;
+  TEST_ASSERT_EQUAL_STRING("CAPI,BOARDA,CAPS?", link.last(&port));
+  TEST_ASSERT_EQUAL(1, link.count);
+  TEST_ASSERT_EQUAL(2, port);
+  deliver(client, 2, "CAPI,BOARDA,CAPS,END", 120);
+  TEST_ASSERT_EQUAL_STRING("line 0 END|done 0 complete", events.take());
+  TEST_ASSERT_EQUAL(BoardStatus::kReporting, client.board(0).status);
+
+  // Updating port on a kReporting board preserves status and targets only the new port on ping().
+  TEST_ASSERT_TRUE(client.restorePort(0, 1));
+  TEST_ASSERT_EQUAL(1, client.board(0).port);
+  TEST_ASSERT_EQUAL(BoardStatus::kReporting, client.board(0).status);
+  TEST_ASSERT_EQUAL(1, link.count);
+  TEST_ASSERT_TRUE(client.ping(0, 200));
+  link.last(&port);
+  TEST_ASSERT_EQUAL(2, link.count);
+  TEST_ASSERT_EQUAL(1, port);
+
+  // Timeout marks kNotReporting; a completed reply on a subsequent send() recovers to kReporting.
+  client.tick(700);
+  TEST_ASSERT_EQUAL_STRING("lost 0", events.take());
+  TEST_ASSERT_EQUAL(BoardStatus::kNotReporting, client.board(0).status);
+  TEST_ASSERT_TRUE(client.send(0, caps, 800));
+  deliver(client, 1, "CAPI,BOARDA,CAPS,END", 820);
+  TEST_ASSERT_EQUAL_STRING("line 0 END|done 0 complete", events.take());
+  TEST_ASSERT_EQUAL(BoardStatus::kReporting, client.board(0).status);
+
+  // Duplicate board refuses restorePort() and keeps its existing port.
+  client.startRollCall(1000);
+  const char* nonce = lastNonce(link);
+  here(client, 0, "BOARDA", nonce, kTail, 1010);
+  here(client, 2, "BOARDA", nonce, kTail, 1020);
+  TEST_ASSERT_EQUAL(BoardStatus::kDuplicate, client.board(0).status);
+  TEST_ASSERT_EQUAL(0, client.board(0).port);
+  TEST_ASSERT_FALSE(client.restorePort(0, 1));
+  TEST_ASSERT_EQUAL(0, client.board(0).port);
+  TEST_ASSERT_EQUAL(BoardStatus::kDuplicate, client.board(0).status);
+}
+
 }  // namespace
 
 void setUp(void) {}
@@ -445,5 +514,6 @@ int main(int, char**) {
   RUN_TEST(test_nonces);
   RUN_TEST(test_with_a_board);
   RUN_TEST(test_client_wifi_ap);
+  RUN_TEST(test_restore_port);
   return UNITY_END();
 }
