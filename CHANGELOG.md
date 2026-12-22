@@ -1,76 +1,71 @@
 # Changelog
 
-All notable changes to CapabilitiesAPI are documented in this file.
+What's changed in each CapabilitiesAPI release, newest first. Each entry is
+also that release's notes: the GitHub release page shows it. Boards pin a tag,
+so lead with what a board or client must change to update.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
-to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+A version bump has to bring its entry: CI fails a PR when `library.json`,
+`library.properties` and `rust/Cargo.toml` name a version with no dated entry
+here (or don't agree). Every entry is a release: there's no "Unreleased"
+section, and the PR that bumps the version writes its entry. See "Releases" in
+`AGENTS.md`.
 
-## [Unreleased]
-
-## [0.5.1] - 2026-12-19
+## [0.5.1](https://github.com/PunderWorks/CapabilitiesAPI/releases/tag/v0.5.1) - 2026-12-19
 
 ### Added
-- `CapiClient::restorePort(index, port)` so clients persisting discovered boards across reboots can restore a board's last-known port for immediate targeted `send()` and `ping()` without `WHO?` traffic, synthetic `HERE` replies, or spurious `boardSeen()` callbacks.
+- **Restore a board's port after a reboot.** `CapiClient::restorePort(index, port)` puts back a board's last-known port, so a client that saves the boards it found can `send()` and `ping()` them straight away. No `WHO?` traffic, no made-up `HERE` replies, and no extra `boardSeen()` callbacks. (#27)
 
 ### Fixed
-- `CapiClient::receive()` now transitions a board's status from `kNotReporting` or `kUnknown` back to `kReporting` when a non-`HERE` request completes (`END`, `OK`, or `ERR`).
+- **A board that answers comes back to `kReporting`.** `CapiClient::receive()` now moves a board from `kNotReporting` or `kUnknown` back to `kReporting` when any request completes (`END`, `OK` or `ERR`), not only on `HERE`. (#27)
 
-## [0.5.0] - 2026-12-19
+## [0.5.0](https://github.com/PunderWorks/CapabilitiesAPI/releases/tag/v0.5.0) - 2026-12-19
 
-### Added
-- Portable `BoardLink` responder and header-only WCB ESP-NOW mesh adapter (`capabilities/wcb/board_link.h`) with active-path tracking, roll-call delay scheduling, and paced on-demand multi-line replies (#19).
-- `SYS` v1 capability (`CAP,SYS,1`) with `STOP` (unicast and silent broadcast `CAPI,*,SYS,STOP`), `SAVE`, `RESET`, `REBOOT`, and `ErrorReason::kInterlock` (#20).
-- `CMD` v1 compatible extensions: optional trailing `group` and `flags` (`A`/`D`/`T`) on `CMD,REC` and `CMD,ARG` parameter descriptors for `{name}` templates (#20).
-- `CAPS,PREFIX` expanded to up to 16 entries of up to 16 printable characters, with optional trailing `I` (case-insensitive) and `W` (whole-word boundary) flags (#20).
-- `LIGHT` v1 capability (`CAP,LIGHT,1,<count>`) with `LIST?`, `MODES?`, `POWER`, `BRIGHT`, `COLOR`, and `MODE` (index or random `R`) (#21).
-- `AXIS` v1 capability (`CAP,AXIS,1,<count>`) for encoder-tracked motors, lifters, and rotary axes with signed `min`/`max`/`pos` bounds, units (`pct`/`deg`/`mm`/`steps`), flags (`H`/`R`/`V`/`W`/`M`), and `LIST?`, `MOVE`, `REL`, `VEL`, `HOME`, and `STOP` verbs (#22).
-- `TELEM` v1 capability (`CAP,TELEM,1,<count>`) for read-only live status, sensor readings, and fault/warning flags with `LIST?` and compact `POLL?`/`VAL` polling (#23).
-- `PARAM` v1 capability (`CAP,PARAM,1,<count>`) for generic typed configuration and calibration (`int`/`bool`/`enum`/`str`) with `LIST?`, `OPTS?`, `SET`, `SAVE`, and `RESET` (#23).
-- `WIFIAP` v2 capability (`CAP,WIFIAP,2`) with `STATUS?` (`STAT` + `END`) and runtime-only `ON`/`OFF` control, plus shared Wi-Fi radio guidance in `docs/boards.md`; flag-only boards continue advertising `CAP,WIFIAP,1` (#24).
-- Rust `no_std` crate parity for all new capabilities, `BoardLink`, and `WIFIAP` v2, plus shared test vectors in `vectors/serial.jsonl` (#19–#24).
+Six new capabilities, a mesh responder, and the Rust crate keeps up with all of it. The protocol is still version `1`: every addition is wire-compatible, except that a controllable `WIFIAP` reports version `2`.
 
-### Changed
-- Bumped package version to `0.5.0` in `library.json`, `library.properties`, `rust/Cargo.toml`, and `rust/Cargo.lock`, and updated `README.md` (#25).
-- Protocol version remains `1`; all additions are wire-compatible except controllable `WIFIAP`, which explicitly reports version `2` (suppressing the v1 flag line).
-
-### Breaking Changes (Rust)
-- `Board` and `BoardLink::{handle, poll}` add defaulted generic handler type parameters (`Y = NoSystem, L = NoLights, A = NoAxes, T = NoTelem, P = NoParams, W = NoWifiAp`).
-- `CapabilitySet`, `Capability`, `Verb`, `ReplyKind`, `RequestBody`, and `ReplyBody` add new fields and variants (exhaustive matches must be updated).
-
-## [0.4.0] - 2026-12-18
+### Before you update (Rust)
+- **`Board` and `BoardLink::{handle, poll}` take more handler type parameters.** They all have defaults (`Y = NoSystem, L = NoLights, A = NoAxes, T = NoTelem, P = NoParams, W = NoWifiAp`), so most code builds unchanged.
+- **New fields and variants** in `CapabilitySet`, `Capability`, `Verb`, `ReplyKind`, `RequestBody` and `ReplyBody`. Exhaustive `match`es need the new arms.
 
 ### Added
-- `SERVO` v1 `MOVES` verb for simultaneous masked moves across servo indices `0..31` with atomic validation before moving (#18).
-- Optional trailing easing tokens (`L`, `I`, `O`, `IO`, `B`) on `MOVE` and `MOVES` (default `L`, omitted by canonical formatters) (#18).
+- **`BoardLink`**, a portable responder, and a header-only WCB ESP-NOW mesh adapter (`capabilities/wcb/board_link.h`). It tracks the active path, schedules roll-call delays, and paces multi-line replies on demand. (#19)
+- **`SYS` v1** (`CAP,SYS,1`): `STOP` (unicast, or a silent broadcast `CAPI,*,SYS,STOP`), `SAVE`, `RESET` and `REBOOT`, plus the `interlock` error reason. (#20)
+- **`CMD` parameter groups and flags.** `CMD,REC` and `CMD,ARG` descriptors for `{name}` templates take an optional trailing `group` and `flags` (`A`/`D`/`T`). Compatible with `CMD` v1. (#20)
+- **More `CAPS,PREFIX` room**: up to 16 prefixes of up to 16 printable characters, with optional `I` (case-insensitive) and `W` (whole word) flags. (#20)
+- **`LIGHT` v1** (`CAP,LIGHT,1,<count>`) for light zones: `LIST?`, `MODES?`, `POWER`, `BRIGHT`, `COLOR` and `MODE` (by index, or `R` for random). (#21)
+- **`AXIS` v1** (`CAP,AXIS,1,<count>`) for encoder-tracked motors, lifters and rotary axes: signed `min`/`max`/`pos`, units (`pct`/`deg`/`mm`/`steps`), flags (`H`/`R`/`V`/`W`/`M`), and `LIST?`, `MOVE`, `REL`, `VEL`, `HOME` and `STOP`. (#22)
+- **`TELEM` v1** (`CAP,TELEM,1,<count>`) for read-only status, sensor readings and fault or warning flags, with `LIST?` and compact `POLL?`/`VAL` polling. (#23)
+- **`PARAM` v1** (`CAP,PARAM,1,<count>`) for typed settings and calibration (`int`/`bool`/`enum`/`str`), with `LIST?`, `OPTS?`, `SET`, `SAVE` and `RESET`. (#23)
+- **`WIFIAP` v2** (`CAP,WIFIAP,2`): `STATUS?` (`STAT` then `END`) and runtime-only `ON`/`OFF`. A board with just the flag keeps advertising `CAP,WIFIAP,1`. `docs/boards.md` covers sharing the Wi-Fi radio. (#24)
+- **The Rust crate does all of the above**: every new capability, `BoardLink` and `WIFIAP` v2, checked against the shared vectors in `vectors/serial.jsonl`. (#19–#24)
+
+## [0.4.0](https://github.com/PunderWorks/CapabilitiesAPI/releases/tag/v0.4.0) - 2026-12-18
+
+### Added
+- **`SERVO` `MOVES`** moves several servos at once: a mask over indices `0..31`, validated as a whole before anything moves. (#18)
+- **Easing on `MOVE` and `MOVES`**: an optional trailing `L`, `I`, `O`, `IO` or `B`. The default is `L`, which formatters leave out. (#18)
 
 ### Fixed
-- Aligned `docs/serial.md` `MOVES` validation order (`index` → `managed` → `range` → `stopped`) with the C++ and Rust implementations (#18).
+- **`docs/serial.md` checks `MOVES` in the order the code does**: `index`, then `managed`, `range`, `stopped`. (#18)
 
-## [0.3.0] - 2026-12-16
-
-### Added
-- `CAPS,PREFIX` discovery lines so boards declare the command prefixes they act on (#15).
-- Rust `no_std` board side (`Board`, `ServoHandler`, `CommandHandler`, and CAN `answer_exchange`) (#16).
-
-## [0.2.0] - 2026-12-16
+## [0.3.0](https://github.com/PunderWorks/CapabilitiesAPI/releases/tag/v0.3.0) - 2026-12-16
 
 ### Added
-- Rust `no_std`, heap-free, zero-dependency `capabilities` crate line codec checked against `vectors/serial.jsonl` (#12).
-- `stopped` error reason for boards whose stop or emergency stop holds motion (#13).
-- CI builds for CAN examples against PunderCAN v0.4.0 (#11).
+- **Boards declare the command prefixes they act on**, with `CAPS,PREFIX` lines in discovery. (#15)
+- **The Rust crate answers requests too**: `Board`, `ServoHandler`, `CommandHandler`, and `answer_exchange` for CAN. (#16)
 
-## [0.1.0] - 2026-12-16
+## [0.2.0](https://github.com/PunderWorks/CapabilitiesAPI/releases/tag/v0.2.0) - 2026-12-16
 
 ### Added
-- Language-neutral Capabilities API protocol 1 data model, serial/CAN line encoding, and shared test vectors in `vectors/serial.jsonl` (#1–#5).
-- Ping/reflash detection via `firmware`, `firmware_date`, and `config_rev` (#4).
-- Heap-free C++11 core library: line codec (`parseRequest`, `formatReply`, `formatRequest`, `parseReply`, `LineWriter`, CRC-8 checksum), `Board` responder, `CapiClient`, and Arduino serial adapters (#6–#8).
-- PunderCAN `punderworks.capi.Exchange` (service 243) server and client adapters (`capabilities/pundercan/exchange.h`) and examples (#9–#10).
+- **A Rust crate**, `capabilities`: a `no_std`, heap-free, dependency-free line codec, checked against `vectors/serial.jsonl`. (#12)
+- **The `stopped` error reason**, for a board whose stop or emergency stop is holding motion. (#13)
+- **CI builds the CAN examples** against PunderCAN v0.4.0. (#11)
 
-[Unreleased]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.5.1...HEAD
-[0.5.1]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.5.0...v0.5.1
-[0.5.0]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/PunderWorks/CapabilitiesAPI/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/PunderWorks/CapabilitiesAPI/releases/tag/v0.1.0
+## [0.1.0](https://github.com/PunderWorks/CapabilitiesAPI/releases/tag/v0.1.0) - 2026-12-16
+
+The first release: protocol 1, and a C++ library that speaks it on serial and CAN.
+
+### Added
+- **The Capabilities API, protocol 1**: a language-neutral data model, the serial and CAN line encoding, and shared test vectors in `vectors/serial.jsonl`. (#1–#5)
+- **Ping a known board, and spot a reflash or a settings change**, from `firmware`, `firmware_date` and `config_rev`. (#4)
+- **A heap-free C++11 library**: the line codec (`parseRequest`, `formatReply`, `formatRequest`, `parseReply`, `LineWriter`, CRC-8 checksum), a `Board` responder, `CapiClient`, and Arduino serial adapters. (#6–#8)
+- **PunderCAN**: server and client adapters for `punderworks.capi.Exchange` (service 243) in `capabilities/pundercan/exchange.h`, with examples. (#9–#10)
