@@ -111,8 +111,29 @@ via `git log --oneline` or `gh pr view <branch> --json state`, then `git branch 
 
 ## Releases
 
-Update `CHANGELOG.md` and bump `version` in `library.json`, `library.properties` and
-`rust/Cargo.toml` together, then tag `vX.Y.Z` on `main`. Pushing the tag triggers
-`.github/workflows/release.yml` to publish the GitHub Release using the matching section of
-`CHANGELOG.md` (via `scripts/changelog_notes.py`). Boards pin a tag in `lib_deps`, or in a Cargo
-git dependency.
+**Every release has an entry in `CHANGELOG.md`, and that entry is its release notes.** The GitHub
+release page shows it. Boards pin a tag in `lib_deps`, or in a Cargo git dependency, so lead with
+what a board or client must change to update (a `### Before you update` section), then additions,
+then fixes. Say there when a change is breaking.
+
+CI's `changelog` job runs on every PR (`python3 scripts/changelog.py check`). It fails if
+`library.json`, `library.properties` and `rust/Cargo.toml` don't name the same version, or if that
+version has no dated entry. So a version bump brings its entry in the same PR. Every entry is a
+release: there's no `## Unreleased` section (the check refuses one), so the changelog only ever
+lists what shipped. Whoever bumps the version writes the entry from the PRs since the last release
+(`git log --oneline vX.Y.Z..HEAD`).
+
+To cut a release:
+1. Open a PR that bumps `version` in `library.json`, `library.properties` and `rust/Cargo.toml`
+   (and `rust/Cargo.lock`), and adds the entry, newest first, in the form
+   `## [X.Y.Z](https://github.com/PunderWorks/CapabilitiesAPI/releases/tag/vX.Y.Z) - YYYY-MM-DD`.
+   Use `###` headings inside it (Before you update, Added, Changed, Fixed, ...), lead each item
+   with a bold sentence, and give PR numbers.
+2. Once it lands, tag and publish the release from that commit, with the notes taken from the
+   changelog:
+   ```
+   gh release create vX.Y.Z --target main --title vX.Y.Z --notes-file <(python3 scripts/changelog.py notes X.Y.Z)
+   ```
+3. Fix a typo in a published release's notes in `CHANGELOG.md` too, then
+   `gh release edit vX.Y.Z --notes-file <(python3 scripts/changelog.py notes X.Y.Z)`, so the file
+   and the release page agree.
